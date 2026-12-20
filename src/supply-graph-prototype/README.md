@@ -66,7 +66,7 @@ development data so the idea can be seen and discussed.
    unavailable location lists **Similar facilities nearby** with the
    per-field scores. The list is named for what it measures (resemblance
    and distance, not ability to make the same product), so it does not
-   read as OS Hub endorsing a supplier; **Usar como reemplazo** simulates the swap in the
+   read as OS Hub endorsing a supplier; **Simulate switch** simulates the swap in the
    browser (whoever bought from it buys from the replacement) so the
    blocked paths turn green. **Deshacer todo** reverts every swap.
 5. The graph has its own viewport. A new graph opens fitted to the

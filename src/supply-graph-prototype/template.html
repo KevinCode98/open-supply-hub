@@ -622,7 +622,7 @@ function recommendationCard(n, rec) {
 
   const actions = document.createElement('div');
   actions.className = 'rec-actions';
-  const use = text('button', 'Usar como reemplazo', 'small');
+  const use = text('button', 'Simulate switch', 'small');
   use.addEventListener('click', () => replace(n.id, m.id));
   const see = text('button',
     state.visible.has(m.id) ? 'Ver en el grafo' : 'Create Graph', 'small');
