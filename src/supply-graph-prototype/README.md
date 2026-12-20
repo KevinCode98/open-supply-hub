@@ -28,6 +28,21 @@ development data so the idea can be seen and discussed.
      (1 → 2/3, 2 → 3, 3 → 4), chosen at random but weighted toward the same
      country and shorter distances. Six fictional brands each buy from 15–40
      tier-1 locations.
+   - **Statuses.** About 16% of locations get a fictional status modelled
+     on how OS Hub marks a location: `closed` (`Facility.is_closed`),
+     `moved` (`Facility.new_os_id`, pointed at an active location of the
+     same tier), `retired` (a `NOT_A_FACILITY` alias; the API answers
+     410 Gone) or `candidate` (`Facility.is_candidate`). The first three
+     make a location unavailable as a supplier.
+   - **Replacement recommendations.** For every unavailable location,
+     `similarity.py` ranks the available locations of the same tier. It
+     uses the fields of the dedupe-hub matcher (country, name, address)
+     plus distance: cosine similarity of TF-IDF character 3-gram vectors
+     for name and address, exact match for country and a distance decay
+     for location, combined with fixed weights (name 35%, address 25%,
+     distance 25%, country 15%). dedupe asks "is this the same
+     location?", this asks "which location is most like it?", so a
+     near-perfect name score is flagged as a likely active duplicate.
    - The random seed is fixed, so every run produces the same graph.
 3. `index.html` takes an OS ID or name and draws every chain through it, from
    brand (left) to raw material (right). Clicking a node shows its details in
@@ -37,6 +52,13 @@ development data so the idea can be seen and discussed.
    to the central facility. The panel counts suppliers, buyers and complete
    brand-to-raw-material paths across the whole graph, and links to the
    location in the local OS Hub.
+4. Unavailable locations are drawn in red. An edge is green when at least
+   one complete path through it, within the drawn graph, has every
+   location available, and red (dashed) otherwise. Selecting an
+   unavailable location lists its recommended replacements with the
+   per-field scores; **Usar como reemplazo** simulates the swap in the
+   browser (whoever bought from it buys from the replacement) so the
+   blocked paths turn green. **Deshacer todo** reverts every swap.
 
 ## Run it
 

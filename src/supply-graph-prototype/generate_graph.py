@@ -20,6 +20,8 @@ import random
 from collections import defaultdict
 from pathlib import Path
 
+from similarity import Recommender
+
 ROOT = Path(__file__).resolve().parent
 SEED = 42  # fixed, so the same graph comes out every run
 
@@ -48,6 +50,17 @@ UNKNOWN_TIER_WEIGHTS = {1: 0.35, 2: 0.2, 3: 0.25, 4: 0.2}
 # Fictional brands at tier 0 (deliberately not real brand names).
 BRANDS = ['Marca Demo Aurora', 'Marca Demo Boreal', 'Marca Demo Cénit',
           'Marca Demo Delta', 'Marca Demo Eclipse', 'Marca Demo Faro']
+
+# Fictional statuses, modelled on how OS Hub marks a location (see the
+# README): share of facilities given each one. The rest are 'active'.
+STATUS_SHARES = [
+    ('closed', 0.08),     # Facility.is_closed = True
+    ('moved', 0.02),      # Facility.new_os_id set / FacilityAlias MERGE
+    ('retired', 0.02),    # FacilityAlias NOT_A_FACILITY (API answers 410)
+    ('candidate', 0.04),  # Facility.is_candidate = True (unconfirmed)
+]
+# Statuses that make a location unusable as a supplier.
+UNAVAILABLE = {'closed', 'moved', 'retired'}
 
 # (buyer tier, supplier tier, min suppliers, max suppliers)
 EDGE_RULES = [
@@ -93,6 +106,45 @@ def pick_suppliers(buyer, candidates, k, rng):
     return [candidates[i] for i in chosen]
 
 
+def assign_statuses(nodes, by_tier):
+    """
+    Give every facility a fictional status. Uses its own random stream, so
+    the tiers and edges stay the same as without statuses.
+    """
+    rng = random.Random(SEED + 1)
+    for n in nodes:
+        n['status'] = 'active'
+        n['new_os_id'] = None
+        roll, acc = rng.random(), 0.0
+        for status, share in STATUS_SHARES:
+            acc += share
+            if roll < acc:
+                n['status'] = status
+                break
+
+    # A moved location lives on under another OS ID: point it at an active
+    # one of the same tier, preferring the same country.
+    for n in nodes:
+        if n['status'] != 'moved':
+            continue
+        pool = [m for m in by_tier[n['tier']]
+                if m['status'] == 'active' and m['id'] != n['id']]
+        same_country = [m for m in pool if m['country'] == n['country']]
+        n['new_os_id'] = rng.choice(same_country or pool)['id']
+
+
+def add_recommendations(nodes, by_tier):
+    """Top replacements for every unavailable facility (see similarity.py)."""
+    recommender = Recommender(nodes)
+    for n in nodes:
+        n['recommendations'] = []
+        if n['status'] not in UNAVAILABLE:
+            continue
+        candidates = [m['id'] for m in by_tier[n['tier']]
+                      if m['status'] not in UNAVAILABLE]
+        n['recommendations'] = recommender.recommend(n['id'], candidates)
+
+
 def main():
     rng = random.Random(SEED)
 
@@ -131,15 +183,21 @@ def main():
             'id': brand_id, 'name': brand, 'address': '(marca ficticia)',
             'country': '', 'lat': None, 'lng': None, 'contributors': [],
             'tier': 0, 'tier_source': 'ficticio',
+            'status': 'active', 'new_os_id': None, 'recommendations': [],
         })
         for s in rng.sample(by_tier[1], min(len(by_tier[1]),
                                             rng.randint(15, 40))):
             edges.add((brand_id, s['id']))
 
+    assign_statuses(nodes, by_tier)
+    add_recommendations(nodes, by_tier)
+
     graph = {
         'disclaimer': ('Prototipo: los OS IDs y fábricas vienen de los datos '
-                       'de prueba de un Open Supply Hub local; los niveles y '
-                       'las relaciones proveedor-cliente son INVENTADOS.'),
+                       'de prueba de un Open Supply Hub local; los niveles, '
+                       'los estados y las relaciones proveedor-cliente son '
+                       'INVENTADOS.'),
+        'unavailable': sorted(UNAVAILABLE),
         'tiers': TIERS,
         'nodes': brand_nodes + nodes,
         # buyer -> supplier ("buyer compra a supplier")
@@ -163,6 +221,10 @@ def main():
     print(f'Nivel deducido del nombre: {by_name}, aleatorio: '
           f'{len(nodes) - by_name}')
     print(f'Aristas: {len(graph["edges"])}')
+    statuses = defaultdict(int)
+    for n in nodes:
+        statuses[n['status']] += 1
+    print(f'Estados: {dict(statuses)}')
     print(f'Escrito: {out} y {ROOT / "index.html"}')
 
 

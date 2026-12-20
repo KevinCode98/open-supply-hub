@@ -9,14 +9,16 @@
     --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66;
     --line: #d9d9d4; --edge: #b5b5ae; --focus: #1d1d1b;
     --warn-bg: #fff4d6; --warn-ink: #6b4e00;
-    --t0: #6d4fc2; --t1: #1f7a8c; --t2: #c2702b; --t3: #3f8f4a; --t4: #a33b52;
+    --ok: #23915a; --bad: #d23b3b; --bad-bg: #fdeceb; --cand: #b08900;
+    --t0: #6d4fc2; --t1: #2f6fb5; --t2: #c2702b; --t3: #b04a9a; --t4: #8a6d3b;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #161615; --panel: #20201e; --ink: #ecece8; --muted: #a0a09a;
       --line: #34342f; --edge: #55554f; --focus: #ecece8;
       --warn-bg: #3a3014; --warn-ink: #f0d58a;
-      --t0: #9c84e6; --t1: #4fb3c7; --t2: #e39a5a; --t3: #6cc078; --t4: #d86a82;
+      --ok: #4cc283; --bad: #f06a6a; --bad-bg: #3a1f1f; --cand: #e0b93a;
+      --t0: #9c84e6; --t1: #6ea4e6; --t2: #e39a5a; --t3: #d77cc2; --t4: #c4a06a;
     }
   }
   * { box-sizing: border-box; }
@@ -38,14 +40,33 @@
     background: var(--bg); color: var(--ink); cursor: pointer;
   }
   button:hover { border-color: var(--muted); }
-  .warn {
-    padding: 8px 20px; background: var(--warn-bg); color: var(--warn-ink); font-size: 13px;
+  button.small { padding: 5px 9px; font-size: 12.5px; }
+  .primary {
+    width: 100%; margin: 6px 0 4px; padding: 10px 12px; font-weight: 600;
+    background: var(--ink); color: var(--bg); border-color: var(--ink);
   }
-  main { display: grid; grid-template-columns: 1fr 340px; min-height: calc(100vh - 100px); }
+  .primary:hover { opacity: 0.88; }
+  .legends { display: flex; flex-direction: column; gap: 4px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .legend i.line { width: 18px; height: 3px; border-radius: 2px; vertical-align: 3px; }
+  .legend i.box { background: var(--bad-bg); border: 1.5px solid var(--bad); }
+  .legend i.dash { background: transparent; border: 1.5px dashed var(--cand); }
+  .warn { padding: 8px 20px; background: var(--warn-bg); color: var(--warn-ink); font-size: 13px; }
+  .replacements {
+    display: none; padding: 8px 20px; border-bottom: 1px solid var(--line);
+    background: var(--panel); font-size: 13px; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .replacements.on { display: flex; }
+  main { display: grid; grid-template-columns: 1fr 380px; min-height: calc(100vh - 110px); }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
   #canvas { overflow: auto; padding: 12px 8px 24px; }
-  aside { border-left: 1px solid var(--line); background: var(--panel); padding: 16px 18px; }
+  aside {
+    border-left: 1px solid var(--line); background: var(--panel); padding: 16px 18px;
+    overflow-y: auto; max-height: calc(100vh - 110px); position: sticky; top: 0;
+  }
   aside h2 { font-size: 15px; margin: 0 0 4px; }
+  aside h3 { font-size: 13px; margin: 18px 0 8px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
   aside .osid { font-family: ui-monospace, monospace; color: var(--muted); }
   dl { margin: 14px 0; display: grid; grid-template-columns: 110px 1fr; gap: 6px 10px; }
   dt { color: var(--muted); }
@@ -54,30 +75,53 @@
   .stat { flex: 1; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
   .stat b { display: block; font-size: 20px; }
   .stat span { color: var(--muted); font-size: 12px; }
-  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); }
-  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+  .stat .ok { color: var(--ok); } .stat .bad { color: var(--bad); }
   .hint { color: var(--muted); font-size: 12px; }
+  .badge {
+    display: inline-block; margin: 6px 0 4px; padding: 3px 9px; border-radius: 999px;
+    border: 1px solid var(--line); color: var(--muted); font-size: 12px;
+  }
+  .status {
+    margin: 10px 0 4px; padding: 10px 12px; border-radius: 6px; font-size: 13px;
+    border: 1px solid var(--line);
+  }
+  .status b { display: block; }
+  .status.down { background: var(--bad-bg); border-color: var(--bad); }
+  .status.down b { color: var(--bad); }
+  .status.up b { color: var(--ok); }
+  .status.cand { border-style: dashed; border-color: var(--cand); }
+  .status.cand b { color: var(--cand); }
+  .rec { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+  .rec.official { border-color: var(--ok); }
+  .rec-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .rec-name { font-weight: 600; overflow-wrap: anywhere; }
+  .rec-score { font-size: 18px; font-weight: 700; white-space: nowrap; }
+  .rec-meta { color: var(--muted); font-size: 12px; font-family: ui-monospace, monospace; margin: 2px 0 6px; }
+  .bars { display: grid; grid-template-columns: 70px 1fr 38px; gap: 3px 8px; font-size: 11.5px; color: var(--muted); align-items: center; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+  .bar span { display: block; height: 100%; background: var(--t1); }
+  .flag { display: inline-block; font-size: 11.5px; padding: 1px 7px; border-radius: 999px; margin: 6px 6px 0 0; }
+  .flag.dup { background: var(--warn-bg); color: var(--warn-ink); }
+  .flag.low { background: var(--bad-bg); color: var(--bad); }
+  .rec-actions { display: flex; gap: 6px; margin-top: 8px; }
+  .rec-actions button { white-space: nowrap; }
   a { color: var(--t1); }
   svg text { fill: var(--ink); font-size: 12px; }
   svg .col-title { fill: var(--muted); font-size: 12px; font-weight: 600; }
-  svg .node rect { fill: var(--panel); stroke: var(--line); }
+  svg .node rect.box { fill: var(--panel); stroke: var(--line); }
   svg .node { cursor: pointer; }
-  svg .node:hover rect { stroke: var(--muted); }
-  svg .node.selected rect { stroke: var(--focus); stroke-width: 2; }
-  svg .node.focused rect:first-child { stroke: var(--t1); stroke-width: 2.5; }
-  .primary {
-    width: 100%; margin: 6px 0 4px; padding: 10px 12px; font-weight: 600;
-    background: var(--ink); color: var(--bg); border-color: var(--ink);
-  }
-  .primary:hover { opacity: 0.88; }
-  .badge {
-    display: inline-block; margin: 6px 0 4px; padding: 3px 8px; border-radius: 999px;
-    border: 1px solid var(--line); color: var(--muted); font-size: 12px;
-  }
+  svg .node:hover rect.box { stroke: var(--muted); }
+  svg .node.down rect.box { fill: var(--bad-bg); stroke: var(--bad); stroke-width: 1.5; }
+  svg .node.down .sub { fill: var(--bad); }
+  svg .node.cand rect.box { stroke: var(--cand); stroke-dasharray: 4 3; stroke-width: 1.5; }
+  svg .node.selected rect.box { stroke: var(--focus); stroke-width: 2.5; }
+  svg .node.focused rect.box { stroke: var(--t1); stroke-width: 3; }
   svg .node .sub { fill: var(--muted); font-size: 10.5px; font-family: ui-monospace, monospace; }
-  svg .edge { fill: none; stroke: var(--edge); stroke-width: 1.2; }
-  svg .edge.hot { stroke: var(--focus); stroke-width: 2; }
-  svg .dim { opacity: 0.25; }
+  svg .edge { fill: none; stroke-width: 1.6; opacity: 0.75; }
+  svg .edge.ok { stroke: var(--ok); }
+  svg .edge.blocked { stroke: var(--bad); stroke-dasharray: 5 3; }
+  svg .edge.hot { stroke-width: 3; opacity: 1; }
+  svg .dim { opacity: 0.18; }
 </style>
 </head>
 <body>
@@ -87,9 +131,18 @@
          placeholder="Escribe un OS ID o nombre de fábrica…" autocomplete="off">
   <datalist id="options"></datalist>
   <button id="random" type="button">Ejemplo al azar</button>
-  <div class="legend" id="legend"></div>
+  <div class="legends">
+    <div class="legend" id="legend"></div>
+    <div class="legend">
+      <span><i class="line" style="background:var(--ok)"></i>ruta disponible</span>
+      <span><i class="line" style="background:var(--bad)"></i>ruta bloqueada</span>
+      <span><i class="box"></i>no disponible</span>
+      <span><i class="dash"></i>candidata sin confirmar</span>
+    </div>
+  </div>
 </header>
 <div class="warn" id="disclaimer"></div>
+<div class="replacements" id="replacements"></div>
 <main>
   <div id="canvas"></div>
   <aside id="details"></aside>
@@ -102,17 +155,58 @@ const NODE_H = 44, COL_GAP = 44, ROW_GAP = 12, TOP = 34, LEFT = 8;
 let NODE_W = 200;
 const TIER_COLORS = ['var(--t0)', 'var(--t1)', 'var(--t2)', 'var(--t3)', 'var(--t4)'];
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const UNAVAILABLE = new Set(GRAPH.unavailable);
+const STATUS = {
+  active:    { label: 'Activa', short: '', note: 'Disponible como proveedor.' },
+  candidate: { label: 'Candidata sin confirmar', short: 'CANDIDATA',
+               note: 'Detectada automáticamente (Facility.is_candidate). Cuenta como disponible, pero falta confirmarla.' },
+  closed:    { label: 'Cerrada', short: 'CERRADA',
+               note: 'Dejó de operar (Facility.is_closed). El OS ID sigue existiendo, pero ya no puede proveer.' },
+  moved:     { label: 'Movida a otro OS ID', short: 'MOVIDA',
+               note: 'Ahora vive bajo otro OS ID (Facility.new_os_id / alias MERGE). La API redirige al nuevo.' },
+  retired:   { label: 'Retirada: no es una fábrica', short: 'RETIRADA',
+               note: 'Se determinó que no era una instalación (alias NOT_A_FACILITY). La API responde 410 Gone.' },
+};
+const PARTS = [['name', 'Nombre'], ['address', 'Dirección'], ['location', 'Distancia'], ['country', 'País']];
+const LOW_SCORE = 0.3;
 
 const nodes = new Map(GRAPH.nodes.map(n => [n.id, n]));
+const isAvailable = id => !UNAVAILABLE.has(nodes.get(id).status);
 
 // rootId: the facility the drawn graph is built around.
 // focusId: the facility shown in the side panel (clicked); never redraws.
-const state = { rootId: null, focusId: null, highlight: () => {}, markFocus: () => {} };
-const suppliersOf = new Map(), buyersOf = new Map();
-for (const n of GRAPH.nodes) { suppliersOf.set(n.id, []); buyersOf.set(n.id, []); }
-for (const { buyer, supplier } of GRAPH.edges) {
-  suppliersOf.get(buyer).push(supplier);
-  buyersOf.get(supplier).push(buyer);
+// replacements: simulated swaps, old OS ID -> new OS ID (memory only).
+const state = {
+  rootId: null, focusId: null, replacements: new Map(), visible: new Set(),
+  edges: [], suppliersOf: new Map(), buyersOf: new Map(),
+  highlight: () => {}, markFocus: () => {},
+};
+
+function resolveReplacement(id) {
+  const seen = new Set();
+  while (state.replacements.has(id) && !seen.has(id)) { seen.add(id); id = state.replacements.get(id); }
+  return id;
+}
+
+// Apply simulated replacements: a replaced facility stops buying, and
+// whoever bought from it buys from its replacement instead.
+function rebuildEdges() {
+  const keys = new Set();
+  state.edges = [];
+  for (const { buyer, supplier } of GRAPH.edges) {
+    if (state.replacements.has(buyer)) continue;
+    const s = resolveReplacement(supplier);
+    const key = buyer + '>' + s;
+    if (s === buyer || keys.has(key)) continue;
+    keys.add(key);
+    state.edges.push({ buyer, supplier: s, replaced: s !== supplier });
+  }
+  state.suppliersOf = new Map(GRAPH.nodes.map(n => [n.id, []]));
+  state.buyersOf = new Map(GRAPH.nodes.map(n => [n.id, []]));
+  for (const { buyer, supplier } of state.edges) {
+    state.suppliersOf.get(buyer).push(supplier);
+    state.buyersOf.get(supplier).push(buyer);
+  }
 }
 
 // Everything reachable from `start` following `next` (start excluded).
@@ -126,18 +220,26 @@ function reach(start, next) {
   return seen;
 }
 
-// Number of distinct brand -> ... -> raw material paths through `id`.
-function countPaths(id, upstream, downstream) {
+// Complete brand -> raw-material paths through `id` across the whole
+// graph: [all, fully available].
+function countPaths(id) {
   const memo = new Map();
-  const walk = (cur, next, allowed) => {
-    const key = cur + (next === suppliersOf ? '>' : '<');
+  const walk = (cur, next, dir) => {
+    const key = cur + dir;
     if (memo.has(key)) return memo.get(key);
-    const outs = next.get(cur).filter(x => allowed.has(x));
-    const v = outs.length ? outs.reduce((s, x) => s + walk(x, next, allowed), 0) : 1;
+    const outs = next.get(cur);
+    let all = 1, ok = 1;
+    if (outs.length) {
+      all = 0; ok = 0;
+      for (const x of outs) { const [a, o] = walk(x, next, dir); all += a; ok += o; }
+    }
+    const v = [all, isAvailable(cur) ? ok : 0];
     memo.set(key, v);
     return v;
   };
-  return walk(id, suppliersOf, upstream) * walk(id, buyersOf, downstream);
+  const [upAll, upOk] = walk(id, state.suppliersOf, '>');
+  const [downAll, downOk] = walk(id, state.buyersOf, '<');
+  return [upAll * downAll, upOk * downOk];
 }
 
 function el(tag, attrs = {}, parent) {
@@ -152,22 +254,45 @@ function truncate(text, max) {
 }
 
 // Draw the graph of every chain through `selectedId`. Only the search box,
-// "Ejemplo al azar" and the "Create Graph for this Facility" button call this.
+// "Ejemplo al azar", "Create Graph for this Facility" and replacements
+// call this.
 function render(selectedId, focusId = selectedId) {
   const sel = nodes.get(selectedId);
   if (!sel) return;
   history.replaceState(null, '', '#' + encodeURIComponent(selectedId));
   state.rootId = selectedId;
+  const { suppliersOf, buyersOf } = state;
 
   const upstream = reach(selectedId, suppliersOf);    // who supplies it, recursively
   const downstream = reach(selectedId, buyersOf);     // who buys from it, recursively
   const visible = new Set([selectedId, ...upstream, ...downstream]);
 
-  const edges = GRAPH.edges.filter(({ buyer, supplier }) =>
+  const edges = state.edges.filter(({ buyer, supplier }) =>
     (supplier !== selectedId && upstream.has(supplier) &&
       (buyer === selectedId || upstream.has(buyer))) ||
     (buyer !== selectedId && downstream.has(buyer) &&
       (supplier === selectedId || downstream.has(supplier))));
+
+  // An edge is green when at least one complete path through it, within
+  // the drawn graph, has every facility available; otherwise red.
+  const visSup = new Map([...visible].map(id => [id, []]));
+  const visBuy = new Map([...visible].map(id => [id, []]));
+  for (const e of edges) { visSup.get(e.buyer).push(e.supplier); visBuy.get(e.supplier).push(e.buyer); }
+  const memoUp = new Map(), memoDown = new Map();
+  const okUp = id => {
+    if (!memoUp.has(id)) {
+      const s = visSup.get(id);
+      memoUp.set(id, isAvailable(id) && (s.length === 0 || s.some(okUp)));
+    }
+    return memoUp.get(id);
+  };
+  const okDown = id => {
+    if (!memoDown.has(id)) {
+      const b = visBuy.get(id);
+      memoDown.set(id, isAvailable(id) && (b.length === 0 || b.some(okDown)));
+    }
+    return memoDown.get(id);
+  };
 
   // Columns by tier; order rows by the average row of neighbours (a few
   // sweeps of the barycenter heuristic) to cut edge crossings.
@@ -176,8 +301,7 @@ function render(selectedId, focusId = selectedId) {
   const rowOf = new Map();
   const index = () => cols.forEach(c => c.forEach((id, i) => rowOf.set(id, i)));
   index();
-  const neighbours = id => edges.flatMap(e =>
-    e.buyer === id ? [e.supplier] : e.supplier === id ? [e.buyer] : []);
+  const neighbours = id => [...visSup.get(id), ...visBuy.get(id)];
   for (let sweep = 0; sweep < 4; sweep++) {
     for (const c of cols) {
       const score = new Map(c.map(id => {
@@ -193,6 +317,7 @@ function render(selectedId, focusId = selectedId) {
   const avail = document.getElementById('canvas').clientWidth - 24;
   NODE_W = Math.max(150, Math.min(240, Math.floor((avail - LEFT * 2 - 4 * COL_GAP) / 5)));
   const maxChars = Math.floor((NODE_W - 20) / 7);
+  const subChars = Math.floor((NODE_W - 20) / 6.6);  // monospace line
 
   const maxRows = Math.max(...cols.map(c => c.length), 1);
   // Centre short columns, but only within the first screenful, so the
@@ -222,23 +347,30 @@ function render(selectedId, focusId = selectedId) {
     const a = pos.get(e.buyer), b = pos.get(e.supplier);
     const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2, x2 = b.x, y2 = b.y + NODE_H / 2;
     const mx = (x1 + x2) / 2;
-    const p = el('path', { class: 'edge', d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}` }, edgeLayer);
+    const ok = okDown(e.buyer) && okUp(e.supplier);
+    const p = el('path', { class: 'edge ' + (ok ? 'ok' : 'blocked'),
+      d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}` }, edgeLayer);
+    el('title', {}, p).textContent = ok ? 'Ruta disponible' : 'Ruta bloqueada';
     edgeEls.push({ ...e, el: p });
   }
 
   const nodeEls = new Map();
   for (const id of visible) {
     const n = nodes.get(id), { x, y } = pos.get(id);
-    const g = el('g', { class: 'node' + (id === selectedId ? ' selected' : ''),
-      transform: `translate(${x},${y})`, tabindex: 0 }, svg);
-    el('rect', { width: NODE_W, height: NODE_H, rx: 6 }, g);
+    const cls = ['node'];
+    if (id === selectedId) cls.push('selected');
+    if (!isAvailable(id)) cls.push('down');
+    if (n.status === 'candidate') cls.push('cand');
+    const g = el('g', { class: cls.join(' '), transform: `translate(${x},${y})`, tabindex: 0 }, svg);
+    el('rect', { class: 'box', width: NODE_W, height: NODE_H, rx: 6 }, g);
     el('rect', { width: 4, height: NODE_H, rx: 2, style: `fill:${TIER_COLORS[n.tier]};stroke:none` }, g);
     const name = el('text', { x: 12, y: 18 }, g);
     name.textContent = truncate(n.name, maxChars);
     const sub = el('text', { x: 12, y: 34, class: 'sub' }, g);
-    sub.textContent = n.tier === 0 ? 'marca ficticia' : `${n.id} · ${n.country}`;
-    const tip = el('title', {}, g);
-    tip.textContent = `${n.name}\n${n.address}`;
+    const tag = STATUS[n.status].short;
+    sub.textContent = n.tier === 0 ? 'marca ficticia'
+      : truncate((tag ? tag + ' · ' : '') + `${n.id} · ${n.country}`, subChars);
+    el('title', {}, g).textContent = `${n.name}\n${n.address}\n${STATUS[n.status].label}`;
     g.addEventListener('click', ev => { ev.stopPropagation(); focus(id); });
     g.addEventListener('keydown', ev => { if (ev.key === 'Enter') focus(id); });
     g.addEventListener('mouseenter', () => highlight(id));
@@ -248,15 +380,15 @@ function render(selectedId, focusId = selectedId) {
     nodeEls.set(id, g);
   }
 
-  // Hovering a node lights up the chain that runs through it.
+  // Light up the chain that runs through a node, dim the rest.
   function highlight(id) {
-    if (!id) {
+    if (!id || !visible.has(id)) {
       edgeEls.forEach(e => e.el.classList.remove('hot', 'dim'));
       nodeEls.forEach(g => g.classList.remove('dim'));
       return;
     }
-    const up = reach(id, suppliersOf), down = reach(id, buyersOf);
-    const on = new Set([id, ...[...up].filter(x => visible.has(x)), ...[...down].filter(x => visible.has(x))]);
+    const up = reach(id, visSup), down = reach(id, visBuy);
+    const on = new Set([id, ...up, ...down]);
     edgeEls.forEach(e => {
       const hot = on.has(e.buyer) && on.has(e.supplier);
       e.el.classList.toggle('hot', hot);
@@ -268,10 +400,11 @@ function render(selectedId, focusId = selectedId) {
   state.highlight = highlight;
   state.markFocus = id => nodeEls.forEach((g, nid) =>
     g.classList.toggle('focused', nid === id && id !== state.rootId));
+  state.visible = visible;
 
-  const canvas = document.getElementById('canvas');
-  canvas.replaceChildren(svg);
-  focus(nodes.has(focusId) && visible.has(focusId) ? focusId : selectedId);
+  document.getElementById('canvas').replaceChildren(svg);
+  renderReplacements();
+  focus(visible.has(focusId) ? focusId : selectedId);
 }
 
 // Show a facility in the side panel and light up its path, without
@@ -283,30 +416,111 @@ function focus(id) {
   renderDetails(nodes.get(id));
 }
 
+function replace(oldId, newId) {
+  state.replacements.set(oldId, newId);
+  rebuildEdges();
+  const root = state.rootId === oldId ? newId : state.rootId;
+  render(root, newId);
+}
+
+function undoReplacements() {
+  state.replacements.clear();
+  rebuildEdges();
+  render(state.rootId);
+}
+
+function renderReplacements() {
+  const bar = document.getElementById('replacements');
+  bar.replaceChildren();
+  bar.classList.toggle('on', state.replacements.size > 0);
+  if (!state.replacements.size) return;
+  bar.append(text('b', `Reemplazos simulados (${state.replacements.size}):`));
+  for (const [from, to] of state.replacements) {
+    bar.append(text('span', `${truncate(nodes.get(from).name, 28)} → ${truncate(nodes.get(to).name, 28)}`));
+  }
+  const undo = text('button', 'Deshacer todo', 'small');
+  undo.addEventListener('click', undoReplacements);
+  bar.append(undo);
+}
+
+function text(tag, value, cls) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  e.textContent = value;
+  return e;
+}
+
+function recommendationCard(n, rec, official) {
+  const m = nodes.get(rec.id);
+  const card = document.createElement('div');
+  card.className = 'rec' + (official ? ' official' : '');
+  const head = document.createElement('div');
+  head.className = 'rec-head';
+  head.append(text('div', m.name, 'rec-name'),
+    text('div', official ? '↪' : `${Math.round(rec.score * 100)}%`, 'rec-score'));
+  card.append(head);
+  card.append(text('div', `${m.id} · ${m.country} · ${rec.km.toLocaleString('es')} km` +
+    (m.status === 'candidate' ? ' · candidata' : ''), 'rec-meta'));
+
+  if (official) {
+    card.append(text('div', 'Redirección oficial: este es el nuevo OS ID de la fábrica.', 'hint'));
+  } else {
+    const bars = document.createElement('div');
+    bars.className = 'bars';
+    for (const [key, label] of PARTS) {
+      const v = rec.parts[key];
+      const bar = document.createElement('div');
+      bar.className = 'bar';
+      const fill = document.createElement('span');
+      fill.style.width = `${Math.round(v * 100)}%`;
+      bar.append(fill);
+      bars.append(text('span', label), bar, text('span', `${Math.round(v * 100)}%`));
+    }
+    card.append(bars);
+    if (rec.likely_duplicate) card.append(text('span', 'posible duplicado activo de la misma fábrica', 'flag dup'));
+    if (rec.score < LOW_SCORE) card.append(text('span', 'similitud baja', 'flag low'));
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'rec-actions';
+  const use = text('button', 'Usar como reemplazo', 'small');
+  use.addEventListener('click', () => replace(n.id, m.id));
+  const see = text('button',
+    state.visible.has(m.id) ? 'Ver en el grafo' : 'Create Graph', 'small');
+  see.addEventListener('click', () => state.visible.has(m.id) ? focus(m.id) : select(m.id));
+  actions.append(use, see);
+  card.append(actions);
+  return card;
+}
+
 function renderDetails(n) {
   const aside = document.getElementById('details');
+  const { suppliersOf, buyersOf } = state;
   // Counts cover the whole graph, not only what is drawn now.
   const upstream = reach(n.id, suppliersOf), downstream = reach(n.id, buyersOf);
-  const isRoot = n.id === state.rootId;
-  const root = nodes.get(state.rootId);
   const directSup = suppliersOf.get(n.id).length, directBuy = buyersOf.get(n.id).length;
-  const paths = countPaths(n.id, upstream, downstream);
+  const [paths, okPaths] = countPaths(n.id);
+  const isRoot = n.id === state.rootId;
+  const down = !isAvailable(n.id);
   const tierNote = { nombre: 'deducido del nombre', aleatorio: 'asignado al azar', ficticio: 'ficticio' }[n.tier_source];
-  const link = n.tier === 0 ? '' :
-    `<p><a href="http://localhost:6543/facilities/${encodeURIComponent(n.id)}" target="_blank" rel="noopener">Abrir en Open Supply Hub local ↗</a></p>`;
+  const statusCls = down ? 'down' : n.status === 'candidate' ? 'cand' : 'up';
+
   aside.innerHTML = `
     <h2></h2>
     <div class="osid"></div>
+    <div class="status ${statusCls}"><b id="d-status"></b><span id="d-status-note"></span></div>
     ${isRoot
       ? '<span class="badge">El grafo actual está centrado en esta fábrica</span>'
       : '<button type="button" class="primary" id="create-graph">Create Graph for this Facility</button>' +
         '<div class="hint" id="current-root"></div>'}
+    <div id="recs"></div>
     <div class="stats">
       <div class="stat"><b>${upstream.size}</b><span>proveedores en todo el grafo (${directSup} directos)</span></div>
       <div class="stat"><b>${downstream.size}</b><span>clientes en todo el grafo (${directBuy} directos)</span></div>
     </div>
     <div class="stats">
-      <div class="stat"><b>${paths.toLocaleString('es')}</b><span>rutas completas marca → materia prima que pasan por aquí</span></div>
+      <div class="stat"><b class="ok">${okPaths.toLocaleString('es')}</b><span>rutas completas disponibles</span></div>
+      <div class="stat"><b class="${paths - okPaths ? 'bad' : ''}">${(paths - okPaths).toLocaleString('es')}</b><span>rutas completas bloqueadas</span></div>
     </div>
     <dl>
       <dt>Nivel</dt><dd>${n.tier} · ${GRAPH.tiers[n.tier]} <span class="hint">(${tierNote})</span></dd>
@@ -314,16 +528,36 @@ function renderDetails(n) {
       <dt>Dirección</dt><dd id="d-address"></dd>
       <dt>Reportada por</dt><dd id="d-contrib"></dd>
     </dl>
-    ${link}
+    ${n.tier === 0 ? '' : `<p><a href="http://localhost:6543/facilities/${encodeURIComponent(n.id)}" target="_blank" rel="noopener">Abrir en Open Supply Hub local ↗</a></p>`}
     <p class="hint">Haz clic en un nodo para ver su información aquí, sin mover el grafo. Pasa el cursor para resaltar su ruta. Clic en el fondo para volver a la fábrica central.</p>`;
+
   // Text from the data goes in with textContent, never as HTML.
   aside.querySelector('h2').textContent = n.name;
   aside.querySelector('.osid').textContent = n.tier === 0 ? n.id : `OS ID ${n.id}`;
+  aside.querySelector('#d-status').textContent = STATUS[n.status].label;
+  aside.querySelector('#d-status-note').textContent = STATUS[n.status].note;
   aside.querySelector('#d-address').textContent = n.address;
   aside.querySelector('#d-contrib').textContent = n.contributors.join(', ') || '—';
   if (!isRoot) {
-    aside.querySelector('#current-root').textContent = `Grafo actual: ${root.name}`;
+    aside.querySelector('#current-root').textContent = `Grafo actual: ${nodes.get(state.rootId).name}`;
     aside.querySelector('#create-graph').addEventListener('click', () => select(n.id));
+  }
+
+  if (down) {
+    const recs = aside.querySelector('#recs');
+    recs.append(text('h3', 'Reemplazos recomendados'));
+    if (n.new_os_id) {
+      const own = n.recommendations.find(r => r.id === n.new_os_id);
+      recs.append(recommendationCard(n, own || { id: n.new_os_id, km: 0, parts: {}, score: 1 }, true));
+    }
+    const list = n.recommendations.filter(r => r.id !== n.new_os_id);
+    if (!list.length) recs.append(text('p', 'No hay fábricas disponibles del mismo nivel.', 'hint'));
+    for (const r of list) recs.append(recommendationCard(n, r, false));
+    recs.append(text('p',
+      'Mismos campos que el matcher de dedupe-hub (país, nombre, dirección) más la distancia. ' +
+      'Nombre y dirección: similitud del coseno sobre TF-IDF de trigramas de caracteres. ' +
+      'Solo fábricas disponibles del mismo nivel. Pesos: nombre 35%, dirección 25%, distancia 25%, país 15%.',
+      'hint'));
   }
 }
 
@@ -344,6 +578,7 @@ function resolveQuery(q) {
 }
 
 function init() {
+  rebuildEdges();
   document.getElementById('disclaimer').textContent = '⚠️ ' + GRAPH.disclaimer;
   const legend = document.getElementById('legend');
   Object.entries(GRAPH.tiers).forEach(([t, label]) => {
@@ -370,12 +605,19 @@ function init() {
     if (ev.key === 'Enter') { const id = resolveQuery(search.value); if (id) select(id); }
   });
 
-  const withChain = GRAPH.nodes.filter(n => n.tier === 1 && buyersOf.get(n.id).length);
+  const withChain = GRAPH.nodes.filter(n => n.tier === 1 && isAvailable(n.id) &&
+    state.buyersOf.get(n.id).length);
   document.getElementById('random').addEventListener('click', () =>
     select(withChain[Math.floor(Math.random() * withChain.length)].id));
 
+  // Default: a finished-goods facility with a blocked supplier, to show
+  // the idea straight away.
+  const demo = withChain.find(n => {
+    const up = reach(n.id, state.suppliersOf);
+    return up.size >= 4 && up.size <= 12 && [...up].some(id => !isAvailable(id));
+  });
   const fromHash = decodeURIComponent(location.hash.slice(1));
-  select(nodes.has(fromHash) ? fromHash : (withChain[0] || GRAPH.nodes[0]).id);
+  select(nodes.has(fromHash) ? fromHash : (demo || withChain[0] || GRAPH.nodes[0]).id);
 }
 
 init();
@@ -383,8 +625,7 @@ let resizeTimer;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
-    const id = decodeURIComponent(location.hash.slice(1));
-    if (nodes.has(id)) render(id, state.focusId);
+    if (state.rootId) render(state.rootId, state.focusId);
   }, 150);
 });
 document.getElementById('canvas').addEventListener('click', () => {
