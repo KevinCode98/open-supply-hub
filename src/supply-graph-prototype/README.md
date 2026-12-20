@@ -33,7 +33,8 @@ development data so the idea can be seen and discussed.
      `moved` (`Facility.new_os_id`, pointed at an active location of the
      same tier), `retired` (a `NOT_A_FACILITY` alias; the API answers
      410 Gone) or `candidate` (`Facility.is_candidate`). The first three
-     make a location unavailable as a supplier.
+     make a location unavailable as a supplier; moved ones are redirected
+     in the page rather than shown as broken.
    - **Replacement recommendations.** For every unavailable location,
      `similarity.py` ranks the available locations of the same tier. It
      uses the fields of the dedupe-hub matcher (country, name, address)
@@ -53,8 +54,12 @@ development data so the idea can be seen and discussed.
    brand-to-raw-material paths across the whole graph, and links to the
    location in the local OS Hub.
 4. Unavailable locations are drawn in red. Each line takes the colour of
-   its supplier's status: green active, amber candidate, red closed, cyan
-   moved, grey retired. A line whose supplier is available but whose every
+   its supplier's status: green active, amber candidate, red closed, grey
+   retired. Moved locations are redirected automatically, the way the API
+   redirects an old OS ID: their buyers' lines go to the new OS ID (drawn
+   cyan, "Redirected"), their own suppliers move to it too, searching the
+   old OS ID opens the new one with a notice, and the new one lists its
+   previous OS IDs. Moved locations get no replacement recommendations. A line whose supplier is available but whose every
    complete path, within the drawn graph, runs into an unavailable
    location is dashed. A legend box in the graph (in English, with a count
    per line type, and a Hide button) explains the colours. Selecting an

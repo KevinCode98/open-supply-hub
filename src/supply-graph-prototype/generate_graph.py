@@ -138,7 +138,8 @@ def add_recommendations(nodes, by_tier):
     recommender = Recommender(nodes)
     for n in nodes:
         n['recommendations'] = []
-        if n['status'] not in UNAVAILABLE:
+        # Moved facilities are redirected to their new OS ID instead.
+        if n['status'] not in UNAVAILABLE or n['status'] == 'moved':
             continue
         candidates = [m['id'] for m in by_tier[n['tier']]
                       if m['status'] not in UNAVAILABLE]

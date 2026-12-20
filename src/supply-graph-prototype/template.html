@@ -139,7 +139,6 @@
   .status.cand { border-style: dashed; border-color: var(--cand); }
   .status.cand b { color: var(--cand); }
   .rec { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
-  .rec.official { border-color: var(--ok); }
   .rec-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
   .rec-name { font-weight: 600; overflow-wrap: anywhere; }
   .rec-score { font-size: 18px; font-weight: 700; white-space: nowrap; }
@@ -169,7 +168,7 @@
   svg .edge.st-active { stroke: var(--ok); }
   svg .edge.st-candidate { stroke: var(--cand); }
   svg .edge.st-closed { stroke: var(--bad); }
-  svg .edge.st-moved { stroke: var(--moved); }
+  svg .edge.st-redirected { stroke: var(--moved); }
   svg .edge.st-retired { stroke: var(--retired); }
   /* Supplier available, but every path through the line is blocked elsewhere. */
   svg .edge.blocked-elsewhere { stroke-dasharray: 6 4; }
@@ -232,8 +231,8 @@ const STATUS = {
                note: 'Detectada automáticamente (Facility.is_candidate). Cuenta como disponible, pero falta confirmarla.' },
   closed:    { label: 'Cerrada', short: 'CERRADA',
                note: 'Dejó de operar (Facility.is_closed). El OS ID sigue existiendo, pero ya no puede proveer.' },
-  moved:     { label: 'Movida a otro OS ID', short: 'MOVIDA',
-               note: 'Ahora vive bajo otro OS ID (Facility.new_os_id / alias MERGE). La API redirige al nuevo.' },
+  moved:     { label: 'Movida a otro OS ID', short: 'MOVIDA',  // auto-redirected
+               note: 'Ahora vive bajo otro OS ID (Facility.new_os_id / alias MERGE). Sus conexiones se redirigen solas al nuevo, como hace la API.' },
   retired:   { label: 'Retirada: no es una fábrica', short: 'RETIRADA',
                note: 'Se determinó que no era una instalación (alias NOT_A_FACILITY). La API responde 410 Gone.' },
 };
@@ -249,8 +248,8 @@ const LINE_TYPES = [
     help: 'Supplier was detected automatically and is not confirmed yet.' },
   { key: 'closed',    cls: 'st-closed',    label: 'Closed supplier',
     help: 'Supplier stopped operating. This link is broken.' },
-  { key: 'moved',     cls: 'st-moved',     label: 'Moved to a new OS ID',
-    help: 'Supplier now lives under another OS ID. Update the link.' },
+  { key: 'redirected', cls: 'st-redirected', label: 'Redirected (moved OS ID)',
+    help: 'The supplier moved to a new OS ID. The line was redirected to it automatically, the way the API redirects the old OS ID.' },
   { key: 'retired',   cls: 'st-retired',   label: 'Retired (not a facility)',
     help: 'Supplier OS ID was retired. The API answers 410 Gone.' },
   { key: 'blocked',   cls: 'st-active blocked-elsewhere', label: 'Blocked elsewhere in the chain',
@@ -280,28 +279,66 @@ const isAvailable = id => !UNAVAILABLE.has(nodes.get(id).status);
 // replacements: simulated swaps, old OS ID -> new OS ID (memory only).
 const state = {
   rootId: null, focusId: null, replacements: new Map(), visible: new Set(),
+  redirectedFrom: null,  // old OS ID the last search was redirected from
   edges: [], suppliersOf: new Map(), buyersOf: new Map(),
   highlight: () => {}, markFocus: () => {},
 };
 
-function resolveReplacement(id) {
+// A moved facility lives on under its new OS ID: follow new_os_id, the
+// way the API redirects an old OS ID.
+function followMoves(id) {
   const seen = new Set();
-  while (state.replacements.has(id) && !seen.has(id)) { seen.add(id); id = state.replacements.get(id); }
+  while (nodes.get(id).status === 'moved' && nodes.get(id).new_os_id && !seen.has(id)) {
+    seen.add(id);
+    id = nodes.get(id).new_os_id;
+  }
   return id;
 }
 
-// Apply simulated replacements: a replaced facility stops buying, and
-// whoever bought from it buys from its replacement instead.
+// Old OS IDs that now resolve to each facility.
+const movedInto = new Map();
+for (const n of GRAPH.nodes) {
+  if (n.status !== 'moved') continue;
+  const target = followMoves(n.id);
+  if (target !== n.id) movedInto.set(target, [...(movedInto.get(target) || []), n.id]);
+}
+
+function resolveSupplier(id) {
+  const seen = new Set();
+  id = followMoves(id);
+  while (state.replacements.has(id) && !seen.has(id)) {
+    seen.add(id);
+    id = followMoves(state.replacements.get(id));
+  }
+  return id;
+}
+
+// Build the working edges:
+// - moved facilities are redirected automatically: their buyers buy from
+//   the new OS ID, and their own suppliers now supply the new OS ID;
+// - simulated replacements: a replaced facility stops buying, and whoever
+//   bought from it buys from its replacement instead.
 function rebuildEdges() {
-  const keys = new Set();
+  const index = new Map();
   state.edges = [];
-  for (const { buyer, supplier } of GRAPH.edges) {
+  for (const edge of GRAPH.edges) {
+    const buyer = followMoves(edge.buyer);
     if (state.replacements.has(buyer)) continue;
-    const s = resolveReplacement(supplier);
-    const key = buyer + '>' + s;
-    if (s === buyer || keys.has(key)) continue;
-    keys.add(key);
-    state.edges.push({ buyer, supplier: s, replaced: s !== supplier });
+    const supplier = resolveSupplier(edge.supplier);
+    if (supplier === buyer) continue;
+    const redirected = followMoves(edge.supplier) !== edge.supplier;
+    const key = buyer + '>' + supplier;
+    const seen = index.get(key);
+    if (seen) {
+      // The same link reached both directly and through a redirect: it is
+      // a real link, so keep it as direct.
+      seen.redirected = seen.redirected && redirected;
+      continue;
+    }
+    const e = { buyer, supplier, redirected,
+      from: redirected ? edge.supplier : null, replaced: supplier !== followMoves(edge.supplier) };
+    index.set(key, e);
+    state.edges.push(e);
   }
   state.suppliersOf = new Map(GRAPH.nodes.map(n => [n.id, []]));
   state.buyersOf = new Map(GRAPH.nodes.map(n => [n.id, []]));
@@ -446,11 +483,15 @@ function render(selectedId, focusId = selectedId, { keepView = false } = {}) {
     const status = nodes.get(e.supplier).status;
     const ok = okDown(e.buyer) && okUp(e.supplier);
     const elsewhere = !ok && isAvailable(e.supplier);
-    const kind = elsewhere ? 'blocked' : status;
+    // A redirected line keeps the redirect colour unless the new
+    // supplier is itself unavailable.
+    const look = e.redirected && isAvailable(e.supplier) ? 'redirected' : status;
+    const kind = elsewhere ? 'blocked' : look;
     lineCounts[kind] = (lineCounts[kind] || 0) + 1;
-    const p = el('path', { class: `edge st-${status}` + (elsewhere ? ' blocked-elsewhere' : ''),
+    const p = el('path', { class: `edge st-${look}` + (elsewhere ? ' blocked-elsewhere' : ''),
       d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}` }, edgeLayer);
     el('title', {}, p).textContent = LINE_TYPES.find(t => t.key === kind).label +
+      (e.redirected ? ` · was ${e.from}` : '') +
       (elsewhere ? ` (supplier: ${STATUS[status].label})` : '');
     edgeEls.push({ ...e, el: p });
   }
@@ -552,36 +593,32 @@ function text(tag, value, cls) {
   return e;
 }
 
-function recommendationCard(n, rec, official) {
+function recommendationCard(n, rec) {
   const m = nodes.get(rec.id);
   const card = document.createElement('div');
-  card.className = 'rec' + (official ? ' official' : '');
+  card.className = 'rec';
   const head = document.createElement('div');
   head.className = 'rec-head';
   head.append(text('div', m.name, 'rec-name'),
-    text('div', official ? '↪' : `${Math.round(rec.score * 100)}%`, 'rec-score'));
+    text('div', `${Math.round(rec.score * 100)}%`, 'rec-score'));
   card.append(head);
   card.append(text('div', `${m.id} · ${m.country} · ${rec.km.toLocaleString('es')} km` +
     (m.status === 'candidate' ? ' · candidata' : ''), 'rec-meta'));
 
-  if (official) {
-    card.append(text('div', 'Redirección oficial: este es el nuevo OS ID de la fábrica.', 'hint'));
-  } else {
-    const bars = document.createElement('div');
-    bars.className = 'bars';
-    for (const [key, label] of PARTS) {
-      const v = rec.parts[key];
-      const bar = document.createElement('div');
-      bar.className = 'bar';
-      const fill = document.createElement('span');
-      fill.style.width = `${Math.round(v * 100)}%`;
-      bar.append(fill);
-      bars.append(text('span', label), bar, text('span', `${Math.round(v * 100)}%`));
-    }
-    card.append(bars);
-    if (rec.likely_duplicate) card.append(text('span', 'posible duplicado activo de la misma fábrica', 'flag dup'));
-    if (rec.score < LOW_SCORE) card.append(text('span', 'similitud baja', 'flag low'));
+  const bars = document.createElement('div');
+  bars.className = 'bars';
+  for (const [key, label] of PARTS) {
+    const v = rec.parts[key];
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    const fill = document.createElement('span');
+    fill.style.width = `${Math.round(v * 100)}%`;
+    bar.append(fill);
+    bars.append(text('span', label), bar, text('span', `${Math.round(v * 100)}%`));
   }
+  card.append(bars);
+  if (rec.likely_duplicate) card.append(text('span', 'posible duplicado activo de la misma fábrica', 'flag dup'));
+  if (rec.score < LOW_SCORE) card.append(text('span', 'similitud baja', 'flag low'));
 
   const actions = document.createElement('div');
   actions.className = 'rec-actions';
@@ -611,6 +648,7 @@ function renderDetails(n) {
     <h2></h2>
     <div class="osid"></div>
     <div class="status ${statusCls}"><b id="d-status"></b><span id="d-status-note"></span></div>
+    <div class="status up" id="d-redirect" hidden><b>Redirigido</b><span></span></div>
     ${isRoot
       ? '<span class="badge">El grafo actual está centrado en esta fábrica</span>'
       : '<button type="button" class="primary" id="create-graph">Create Graph for this Facility</button>' +
@@ -629,6 +667,7 @@ function renderDetails(n) {
       <dt>País</dt><dd>${n.country || '—'}</dd>
       <dt>Dirección</dt><dd id="d-address"></dd>
       <dt>Reportada por</dt><dd id="d-contrib"></dd>
+      <dt id="d-prev-label" hidden>OS IDs anteriores</dt><dd id="d-prev" hidden></dd>
     </dl>
     ${n.tier === 0 ? '' : `<p><a href="http://localhost:6543/facilities/${encodeURIComponent(n.id)}" target="_blank" rel="noopener">Abrir en Open Supply Hub local ↗</a></p>`}
     <p class="hint">Haz clic en un nodo para ver su información aquí, sin mover el grafo. Pasa el cursor para resaltar su ruta. Clic en el fondo para volver a la fábrica central.</p>`;
@@ -640,21 +679,30 @@ function renderDetails(n) {
   aside.querySelector('#d-status-note').textContent = STATUS[n.status].note;
   aside.querySelector('#d-address').textContent = n.address;
   aside.querySelector('#d-contrib').textContent = n.contributors.join(', ') || '—';
+  const previous = movedInto.get(n.id) || [];
+  if (previous.length) {
+    aside.querySelector('#d-prev-label').hidden = false;
+    const dd = aside.querySelector('#d-prev');
+    dd.hidden = false;
+    dd.textContent = previous.map(id => `${id} (${nodes.get(id).name})`).join(', ');
+  }
+  if (isRoot && state.redirectedFrom) {
+    const box = aside.querySelector('#d-redirect');
+    box.hidden = false;
+    box.querySelector('span').textContent =
+      ` El OS ID ${state.redirectedFrom} se movió a ${n.id}. Te trajimos aquí, como hace la API.`;
+  }
   if (!isRoot) {
     aside.querySelector('#current-root').textContent = `Grafo actual: ${nodes.get(state.rootId).name}`;
     aside.querySelector('#create-graph').addEventListener('click', () => select(n.id));
   }
 
-  if (down) {
+  if (down && n.status !== 'moved') {
     const recs = aside.querySelector('#recs');
     recs.append(text('h3', 'Reemplazos recomendados'));
-    if (n.new_os_id) {
-      const own = n.recommendations.find(r => r.id === n.new_os_id);
-      recs.append(recommendationCard(n, own || { id: n.new_os_id, km: 0, parts: {}, score: 1 }, true));
-    }
-    const list = n.recommendations.filter(r => r.id !== n.new_os_id);
+    const list = n.recommendations;
     if (!list.length) recs.append(text('p', 'No hay fábricas disponibles del mismo nivel.', 'hint'));
-    for (const r of list) recs.append(recommendationCard(n, r, false));
+    for (const r of list) recs.append(recommendationCard(n, r));
     recs.append(text('p',
       'Mismos campos que el matcher de dedupe-hub (país, nombre, dirección) más la distancia. ' +
       'Nombre y dirección: similitud del coseno sobre TF-IDF de trigramas de caracteres. ' +
@@ -790,8 +838,11 @@ const viewport = (() => {
 })();
 
 function select(id) {
-  document.getElementById('search').value = id;
-  render(id);
+  const target = followMoves(id);
+  state.redirectedFrom = target !== id ? id : null;
+  document.getElementById('search').value = target;
+  render(target);
+  state.redirectedFrom = null;  // the notice shows once, for this graph
 }
 
 function resolveQuery(q) {
