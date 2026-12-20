@@ -30,10 +30,13 @@ development data so the idea can be seen and discussed.
      tier-1 locations.
    - The random seed is fixed, so every run produces the same graph.
 3. `index.html` takes an OS ID or name and draws every chain through it, from
-   brand (left) to raw material (right). Click a node to re-centre on it;
-   hover to highlight its paths. The side panel counts suppliers, buyers and
-   complete brand-to-raw-material paths, and links to the location in the
-   local OS Hub.
+   brand (left) to raw material (right). Clicking a node shows its details in
+   the side panel and highlights its paths without moving the graph; the
+   panel's **Create Graph for this Facility** button redraws the graph around
+   it. Hover a node to highlight its paths; click the background to go back
+   to the central facility. The panel counts suppliers, buyers and complete
+   brand-to-raw-material paths across the whole graph, and links to the
+   location in the local OS Hub.
 
 ## Run it
 

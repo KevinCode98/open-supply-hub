@@ -64,6 +64,16 @@
   svg .node { cursor: pointer; }
   svg .node:hover rect { stroke: var(--muted); }
   svg .node.selected rect { stroke: var(--focus); stroke-width: 2; }
+  svg .node.focused rect:first-child { stroke: var(--t1); stroke-width: 2.5; }
+  .primary {
+    width: 100%; margin: 6px 0 4px; padding: 10px 12px; font-weight: 600;
+    background: var(--ink); color: var(--bg); border-color: var(--ink);
+  }
+  .primary:hover { opacity: 0.88; }
+  .badge {
+    display: inline-block; margin: 6px 0 4px; padding: 3px 8px; border-radius: 999px;
+    border: 1px solid var(--line); color: var(--muted); font-size: 12px;
+  }
   svg .node .sub { fill: var(--muted); font-size: 10.5px; font-family: ui-monospace, monospace; }
   svg .edge { fill: none; stroke: var(--edge); stroke-width: 1.2; }
   svg .edge.hot { stroke: var(--focus); stroke-width: 2; }
@@ -94,6 +104,10 @@ const TIER_COLORS = ['var(--t0)', 'var(--t1)', 'var(--t2)', 'var(--t3)', 'var(--
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const nodes = new Map(GRAPH.nodes.map(n => [n.id, n]));
+
+// rootId: the facility the drawn graph is built around.
+// focusId: the facility shown in the side panel (clicked); never redraws.
+const state = { rootId: null, focusId: null, highlight: () => {}, markFocus: () => {} };
 const suppliersOf = new Map(), buyersOf = new Map();
 for (const n of GRAPH.nodes) { suppliersOf.set(n.id, []); buyersOf.set(n.id, []); }
 for (const { buyer, supplier } of GRAPH.edges) {
@@ -137,10 +151,13 @@ function truncate(text, max) {
   return text.length > max ? text.slice(0, max - 1) + '…' : text;
 }
 
-function render(selectedId) {
+// Draw the graph of every chain through `selectedId`. Only the search box,
+// "Ejemplo al azar" and the "Create Graph for this Facility" button call this.
+function render(selectedId, focusId = selectedId) {
   const sel = nodes.get(selectedId);
   if (!sel) return;
   history.replaceState(null, '', '#' + encodeURIComponent(selectedId));
+  state.rootId = selectedId;
 
   const upstream = reach(selectedId, suppliersOf);    // who supplies it, recursively
   const downstream = reach(selectedId, buyersOf);     // who buys from it, recursively
@@ -222,10 +239,12 @@ function render(selectedId) {
     sub.textContent = n.tier === 0 ? 'marca ficticia' : `${n.id} · ${n.country}`;
     const tip = el('title', {}, g);
     tip.textContent = `${n.name}\n${n.address}`;
-    g.addEventListener('click', () => select(id));
-    g.addEventListener('keydown', ev => { if (ev.key === 'Enter') select(id); });
+    g.addEventListener('click', ev => { ev.stopPropagation(); focus(id); });
+    g.addEventListener('keydown', ev => { if (ev.key === 'Enter') focus(id); });
     g.addEventListener('mouseenter', () => highlight(id));
-    g.addEventListener('mouseleave', () => highlight(null));
+    // Leaving a node goes back to the clicked node's path, if any.
+    g.addEventListener('mouseleave', () =>
+      highlight(state.focusId !== state.rootId ? state.focusId : null));
     nodeEls.set(id, g);
   }
 
@@ -246,13 +265,30 @@ function render(selectedId) {
     nodeEls.forEach((g, nid) => g.classList.toggle('dim', !on.has(nid)));
   }
 
+  state.highlight = highlight;
+  state.markFocus = id => nodeEls.forEach((g, nid) =>
+    g.classList.toggle('focused', nid === id && id !== state.rootId));
+
   const canvas = document.getElementById('canvas');
   canvas.replaceChildren(svg);
-  renderDetails(sel, upstream, downstream);
+  focus(nodes.has(focusId) && visible.has(focusId) ? focusId : selectedId);
 }
 
-function renderDetails(n, upstream, downstream) {
+// Show a facility in the side panel and light up its path, without
+// touching the layout.
+function focus(id) {
+  state.focusId = id;
+  state.markFocus(id);
+  state.highlight(id !== state.rootId ? id : null);
+  renderDetails(nodes.get(id));
+}
+
+function renderDetails(n) {
   const aside = document.getElementById('details');
+  // Counts cover the whole graph, not only what is drawn now.
+  const upstream = reach(n.id, suppliersOf), downstream = reach(n.id, buyersOf);
+  const isRoot = n.id === state.rootId;
+  const root = nodes.get(state.rootId);
   const directSup = suppliersOf.get(n.id).length, directBuy = buyersOf.get(n.id).length;
   const paths = countPaths(n.id, upstream, downstream);
   const tierNote = { nombre: 'deducido del nombre', aleatorio: 'asignado al azar', ficticio: 'ficticio' }[n.tier_source];
@@ -261,12 +297,16 @@ function renderDetails(n, upstream, downstream) {
   aside.innerHTML = `
     <h2></h2>
     <div class="osid"></div>
+    ${isRoot
+      ? '<span class="badge">El grafo actual está centrado en esta fábrica</span>'
+      : '<button type="button" class="primary" id="create-graph">Create Graph for this Facility</button>' +
+        '<div class="hint" id="current-root"></div>'}
     <div class="stats">
-      <div class="stat"><b>${upstream.size}</b><span>proveedores en la cadena (${directSup} directos)</span></div>
-      <div class="stat"><b>${downstream.size}</b><span>clientes en la cadena (${directBuy} directos)</span></div>
+      <div class="stat"><b>${upstream.size}</b><span>proveedores en todo el grafo (${directSup} directos)</span></div>
+      <div class="stat"><b>${downstream.size}</b><span>clientes en todo el grafo (${directBuy} directos)</span></div>
     </div>
     <div class="stats">
-      <div class="stat"><b>${paths.toLocaleString('es')}</b><span>rutas completas que pasan por aquí</span></div>
+      <div class="stat"><b>${paths.toLocaleString('es')}</b><span>rutas completas marca → materia prima que pasan por aquí</span></div>
     </div>
     <dl>
       <dt>Nivel</dt><dd>${n.tier} · ${GRAPH.tiers[n.tier]} <span class="hint">(${tierNote})</span></dd>
@@ -275,12 +315,16 @@ function renderDetails(n, upstream, downstream) {
       <dt>Reportada por</dt><dd id="d-contrib"></dd>
     </dl>
     ${link}
-    <p class="hint">Haz clic en cualquier nodo para centrar la cadena en él. Pasa el cursor para resaltar su ruta.</p>`;
+    <p class="hint">Haz clic en un nodo para ver su información aquí, sin mover el grafo. Pasa el cursor para resaltar su ruta. Clic en el fondo para volver a la fábrica central.</p>`;
   // Text from the data goes in with textContent, never as HTML.
   aside.querySelector('h2').textContent = n.name;
   aside.querySelector('.osid').textContent = n.tier === 0 ? n.id : `OS ID ${n.id}`;
   aside.querySelector('#d-address').textContent = n.address;
   aside.querySelector('#d-contrib').textContent = n.contributors.join(', ') || '—';
+  if (!isRoot) {
+    aside.querySelector('#current-root').textContent = `Grafo actual: ${root.name}`;
+    aside.querySelector('#create-graph').addEventListener('click', () => select(n.id));
+  }
 }
 
 function select(id) {
@@ -340,8 +384,11 @@ window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     const id = decodeURIComponent(location.hash.slice(1));
-    if (nodes.has(id)) render(id);
+    if (nodes.has(id)) render(id, state.focusId);
   }, 150);
+});
+document.getElementById('canvas').addEventListener('click', () => {
+  if (state.rootId) focus(state.rootId);
 });
 </script>
 </body>
