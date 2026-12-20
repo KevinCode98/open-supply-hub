@@ -35,7 +35,7 @@ development data so the idea can be seen and discussed.
      410 Gone) or `candidate` (`Facility.is_candidate`). The first three
      make a location unavailable as a supplier; moved ones are redirected
      in the page rather than shown as broken.
-   - **Replacement recommendations.** For every unavailable location,
+   - **Similar facilities nearby.** For every unavailable location,
      `similarity.py` ranks the available locations of the same tier. It
      uses the fields of the dedupe-hub matcher (country, name, address)
      plus distance: cosine similarity of TF-IDF character 3-gram vectors
@@ -59,12 +59,14 @@ development data so the idea can be seen and discussed.
    redirects an old OS ID: their buyers' lines go to the new OS ID (drawn
    cyan, "Redirected"), their own suppliers move to it too, searching the
    old OS ID opens the new one with a notice, and the new one lists its
-   previous OS IDs. Moved locations get no replacement recommendations. A line whose supplier is available but whose every
-   complete path, within the drawn graph, runs into an unavailable
-   location is dashed. A legend box in the graph (in English, with a count
+   previous OS IDs. Moved locations get no similar-facility list.
+   A line whose supplier is available but whose every complete path,
+   within the drawn graph, runs into an unavailable location is dashed. A legend box in the graph (in English, with a count
    per line type, and a Hide button) explains the colours. Selecting an
-   unavailable location lists its recommended replacements with the
-   per-field scores; **Usar como reemplazo** simulates the swap in the
+   unavailable location lists **Similar facilities nearby** with the
+   per-field scores. The list is named for what it measures (resemblance
+   and distance, not ability to make the same product), so it does not
+   read as OS Hub endorsing a supplier; **Usar como reemplazo** simulates the swap in the
    browser (whoever bought from it buys from the replacement) so the
    blocked paths turn green. **Deshacer todo** reverts every swap.
 5. The graph has its own viewport. A new graph opens fitted to the

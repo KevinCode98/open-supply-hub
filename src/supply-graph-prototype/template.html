@@ -699,7 +699,7 @@ function renderDetails(n) {
 
   if (down && n.status !== 'moved') {
     const recs = aside.querySelector('#recs');
-    recs.append(text('h3', 'Reemplazos recomendados'));
+    recs.append(text('h3', 'Similar facilities nearby'));
     const list = n.recommendations;
     if (!list.length) recs.append(text('p', 'No hay fábricas disponibles del mismo nivel.', 'hint'));
     for (const r of list) recs.append(recommendationCard(n, r));
