@@ -1,0 +1,915 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prototipo: línea de producción por OS ID</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66;
+    --line: #d9d9d4; --edge: #b5b5ae; --focus: #1d1d1b;
+    --warn-bg: #fff4d6; --warn-ink: #6b4e00;
+    --ok: #23915a; --bad: #d23b3b; --bad-bg: #fdeceb; --cand: #b08900;
+    --moved: #0f8fa6; --retired: #8b8b86;
+    --t0: #6d4fc2; --t1: #2f6fb5; --t2: #c2702b; --t3: #b04a9a; --t4: #8a6d3b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #20201e; --ink: #ecece8; --muted: #a0a09a;
+      --line: #34342f; --edge: #55554f; --focus: #ecece8;
+      --warn-bg: #3a3014; --warn-ink: #f0d58a;
+      --ok: #4cc283; --bad: #f06a6a; --bad-bg: #3a1f1f; --cand: #e0b93a;
+      --moved: #3cc3d9; --retired: #9a9a94;
+      --t0: #9c84e6; --t1: #6ea4e6; --t2: #e39a5a; --t3: #d77cc2; --t4: #c4a06a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--ink);
+    display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+  }
+  header {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+    padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel);
+  }
+  header h1 { font-size: 16px; margin: 0 12px 0 0; font-weight: 600; }
+  input[type=search] {
+    flex: 1 1 320px; max-width: 520px; padding: 8px 10px; font: inherit;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink);
+  }
+  button {
+    padding: 8px 12px; font: inherit; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--bg); color: var(--ink); cursor: pointer;
+  }
+  button:hover { border-color: var(--muted); }
+  button.small { padding: 5px 9px; font-size: 12.5px; }
+  .primary {
+    width: 100%; margin: 6px 0 4px; padding: 10px 12px; font-weight: 600;
+    background: var(--ink); color: var(--bg); border-color: var(--ink);
+  }
+  .primary:hover { opacity: 0.88; }
+  .legends { display: flex; flex-direction: column; gap: 4px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .legend i.line { width: 18px; height: 3px; border-radius: 2px; vertical-align: 3px; }
+  .legend i.box { background: var(--bad-bg); border: 1.5px solid var(--bad); }
+  .legend i.dash { background: transparent; border: 1.5px dashed var(--cand); }
+  .warn { padding: 8px 20px; background: var(--warn-bg); color: var(--warn-ink); font-size: 13px; }
+  .replacements {
+    display: none; padding: 8px 20px; border-bottom: 1px solid var(--line);
+    background: var(--panel); font-size: 13px; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .replacements.on { display: flex; }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 380px; }
+  @media (max-width: 900px) {
+    body { height: auto; overflow: auto; }
+    main { grid-template-columns: 1fr; }
+    .graph-pane { height: 65vh; }
+  }
+  .graph-pane { position: relative; min-width: 0; min-height: 0; }
+  /* The graph's own viewport: native vertical and horizontal scroll. */
+  #canvas { position: absolute; inset: 0; overflow: auto; cursor: grab; overscroll-behavior: contain; }
+  #canvas.dragging { cursor: grabbing; user-select: none; }
+  #canvas.locked { overflow: hidden; cursor: default; }
+  #stage {
+    display: grid; place-items: center; padding: 16px;
+    min-width: 100%; min-height: 100%; width: max-content; height: max-content;
+  }
+  #stage svg { display: block; }
+  .controls {
+    position: absolute; right: 16px; bottom: 16px; z-index: 2;
+    display: flex; align-items: center; gap: 4px; padding: 4px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.08);
+  }
+  .controls button { padding: 5px 10px; min-width: 32px; font-size: 13px; }
+  .controls button:disabled { opacity: .4; cursor: not-allowed; }
+  .controls button[aria-pressed=true] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  .controls .level { min-width: 46px; text-align: center; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .controls .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 2px; }
+  .line-legend {
+    position: absolute; left: 16px; top: 12px; z-index: 2; min-width: 250px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.08); font-size: 12px;
+  }
+  .line-legend .lg-head {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 6px 8px 6px 12px; font-weight: 600;
+  }
+  .line-legend .lg-head button { padding: 2px 8px; font-size: 11.5px; }
+  .line-legend ul { list-style: none; margin: 0; padding: 2px 12px 10px; display: grid; gap: 5px; }
+  .line-legend li { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 8px; }
+  .line-legend li .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .line-legend li.zero { opacity: .45; }
+  .line-legend svg { display: block; }
+  .line-legend.collapsed ul { display: none; }
+  .view-hint {
+    position: absolute; left: 16px; bottom: 16px; z-index: 2; font-size: 11.5px; color: var(--muted);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px;
+  }
+  aside {
+    border-left: 1px solid var(--line); background: var(--panel); padding: 16px 18px;
+    overflow-y: auto; min-height: 0;
+  }
+  aside h2 { font-size: 15px; margin: 0 0 4px; }
+  aside h3 { font-size: 13px; margin: 18px 0 8px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  aside .osid { font-family: ui-monospace, monospace; color: var(--muted); }
+  dl { margin: 14px 0; display: grid; grid-template-columns: 110px 1fr; gap: 6px 10px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  .stats { display: flex; gap: 10px; margin: 12px 0; }
+  .stat { flex: 1; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+  .stat b { display: block; font-size: 20px; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .stat .ok { color: var(--ok); } .stat .bad { color: var(--bad); }
+  .hint { color: var(--muted); font-size: 12px; }
+  .badge {
+    display: inline-block; margin: 6px 0 4px; padding: 3px 9px; border-radius: 999px;
+    border: 1px solid var(--line); color: var(--muted); font-size: 12px;
+  }
+  .status {
+    margin: 10px 0 4px; padding: 10px 12px; border-radius: 6px; font-size: 13px;
+    border: 1px solid var(--line);
+  }
+  .status b { display: block; }
+  .status.down { background: var(--bad-bg); border-color: var(--bad); }
+  .status.down b { color: var(--bad); }
+  .status.up b { color: var(--ok); }
+  .status.cand { border-style: dashed; border-color: var(--cand); }
+  .status.cand b { color: var(--cand); }
+  .rec { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+  .rec-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .rec-name { font-weight: 600; overflow-wrap: anywhere; }
+  .rec-score { font-size: 18px; font-weight: 700; white-space: nowrap; }
+  .rec-meta { color: var(--muted); font-size: 12px; font-family: ui-monospace, monospace; margin: 2px 0 6px; }
+  .bars { display: grid; grid-template-columns: 70px 1fr 38px; gap: 3px 8px; font-size: 11.5px; color: var(--muted); align-items: center; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+  .bar span { display: block; height: 100%; background: var(--t1); }
+  .flag { display: inline-block; font-size: 11.5px; padding: 1px 7px; border-radius: 999px; margin: 6px 6px 0 0; }
+  .flag.dup { background: var(--warn-bg); color: var(--warn-ink); }
+  .flag.low { background: var(--bad-bg); color: var(--bad); }
+  .rec-actions { display: flex; gap: 6px; margin-top: 8px; }
+  .rec-actions button { white-space: nowrap; }
+  a { color: var(--t1); }
+  svg text { fill: var(--ink); font-size: 12px; }
+  svg .col-title { fill: var(--muted); font-size: 12px; font-weight: 600; }
+  svg .node rect.box { fill: var(--panel); stroke: var(--line); }
+  svg .node { cursor: pointer; }
+  svg .node:hover rect.box { stroke: var(--muted); }
+  svg .node.down rect.box { fill: var(--bad-bg); stroke: var(--bad); stroke-width: 1.5; }
+  svg .node.down .sub { fill: var(--bad); }
+  svg .node.cand rect.box { stroke: var(--cand); stroke-dasharray: 4 3; stroke-width: 1.5; }
+  svg .node.selected rect.box { stroke: var(--focus); stroke-width: 2.5; }
+  svg .node.focused rect.box { stroke: var(--t1); stroke-width: 3; }
+  svg .node .sub { fill: var(--muted); font-size: 10.5px; font-family: ui-monospace, monospace; }
+  svg .edge { fill: none; stroke-width: 1.6; opacity: 0.75; }
+  /* Line colour = status of the supplying facility. */
+  svg .edge.st-active { stroke: var(--ok); }
+  svg .edge.st-candidate { stroke: var(--cand); }
+  svg .edge.st-closed { stroke: var(--bad); }
+  svg .edge.st-redirected { stroke: var(--moved); }
+  svg .edge.st-retired { stroke: var(--retired); }
+  /* Supplier available, but every path through the line is blocked elsewhere. */
+  svg .edge.blocked-elsewhere { stroke-dasharray: 6 4; }
+  svg .edge.hot { stroke-width: 3; opacity: 1; }
+  svg .dim { opacity: 0.18; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Línea de producción por OS ID</h1>
+  <input id="search" type="search" list="options"
+         placeholder="Escribe un OS ID o nombre de fábrica…" autocomplete="off">
+  <datalist id="options"></datalist>
+  <button id="random" type="button">Ejemplo al azar</button>
+  <div class="legends">
+    <div class="legend" id="legend"></div>
+    <div class="legend">
+      <span><i class="box"></i>no disponible</span>
+      <span><i class="dash"></i>candidata sin confirmar</span>
+    </div>
+  </div>
+</header>
+<div class="warn" id="disclaimer"></div>
+<div class="replacements" id="replacements"></div>
+<main>
+  <div class="graph-pane">
+    <div id="canvas"><div id="stage"></div></div>
+    <div class="controls" role="toolbar" aria-label="Controles del grafo">
+      <button type="button" id="z-fit" title="Centrar y ajustar al tamaño (0)">⤢ Centrar</button>
+      <span class="sep"></span>
+      <button type="button" id="z-out" title="Alejar (−)" aria-label="Alejar">−</button>
+      <span class="level" id="z-level" aria-live="polite">100%</span>
+      <button type="button" id="z-in" title="Acercar (+)" aria-label="Acercar">+</button>
+      <span class="sep"></span>
+      <button type="button" id="z-lock" aria-pressed="false" title="Bloquear movimiento (L)">🔓 Bloquear</button>
+    </div>
+    <div class="line-legend" id="line-legend" role="region" aria-label="Line colors">
+      <div class="lg-head">
+        <span>Line colors <span class="hint">· supplier status</span></span>
+        <button type="button" id="lg-toggle" aria-expanded="true">Hide</button>
+      </div>
+      <ul id="lg-items"></ul>
+    </div>
+    <div class="view-hint" id="view-hint">Arrastra o usa scroll para moverte · Ctrl + rueda para zoom</div>
+  </div>
+  <aside id="details"></aside>
+</main>
+
+<script>
+const GRAPH = /*__GRAPH_DATA__*/null;
+
+const NODE_H = 44, COL_GAP = 44, ROW_GAP = 12, TOP = 34, LEFT = 8;
+const NODE_W = 200;
+const TIER_COLORS = ['var(--t0)', 'var(--t1)', 'var(--t2)', 'var(--t3)', 'var(--t4)'];
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const UNAVAILABLE = new Set(GRAPH.unavailable);
+const STATUS = {
+  active:    { label: 'Activa', short: '', note: 'Disponible como proveedor.' },
+  candidate: { label: 'Candidata sin confirmar', short: 'CANDIDATA',
+               note: 'Detectada automáticamente (Facility.is_candidate). Cuenta como disponible, pero falta confirmarla.' },
+  closed:    { label: 'Cerrada', short: 'CERRADA',
+               note: 'Dejó de operar (Facility.is_closed). El OS ID sigue existiendo, pero ya no puede proveer.' },
+  moved:     { label: 'Movida a otro OS ID', short: 'MOVIDA',  // auto-redirected
+               note: 'Ahora vive bajo otro OS ID (Facility.new_os_id / alias MERGE). Sus conexiones se redirigen solas al nuevo, como hace la API.' },
+  retired:   { label: 'Retirada: no es una fábrica', short: 'RETIRADA',
+               note: 'Se determinó que no era una instalación (alias NOT_A_FACILITY). La API responde 410 Gone.' },
+};
+const PARTS = [['name', 'Nombre'], ['address', 'Dirección'], ['location', 'Distancia'], ['country', 'País']];
+const LOW_SCORE = 0.3;
+
+// Line legend, in English. `cls` is the edge's class, so the sample in
+// the legend is drawn with exactly the same CSS as the graph.
+const LINE_TYPES = [
+  { key: 'active',    cls: 'st-active',    label: 'Active supplier',
+    help: 'Supplier is open and at least one full path through this line works.' },
+  { key: 'candidate', cls: 'st-candidate', label: 'Candidate supplier',
+    help: 'Supplier was detected automatically and is not confirmed yet.' },
+  { key: 'closed',    cls: 'st-closed',    label: 'Closed supplier',
+    help: 'Supplier stopped operating. This link is broken.' },
+  { key: 'redirected', cls: 'st-redirected', label: 'Redirected (moved OS ID)',
+    help: 'The supplier moved to a new OS ID. The line was redirected to it automatically, the way the API redirects the old OS ID.' },
+  { key: 'retired',   cls: 'st-retired',   label: 'Retired (not a facility)',
+    help: 'Supplier OS ID was retired. The API answers 410 Gone.' },
+  { key: 'blocked',   cls: 'st-active blocked-elsewhere', label: 'Blocked elsewhere in the chain',
+    help: 'Supplier is available (dashed line keeps its status colour), but every full path through this line hits an unavailable facility.' },
+];
+
+function renderLineLegend(counts) {
+  const list = document.getElementById('lg-items');
+  list.replaceChildren();
+  for (const t of LINE_TYPES) {
+    const li = document.createElement('li');
+    const n = counts[t.key] || 0;
+    if (!n) li.className = 'zero';
+    li.title = t.help;
+    const sample = el('svg', { width: 30, height: 10, 'aria-hidden': 'true' });
+    el('path', { class: 'edge ' + t.cls, d: 'M1,5 L29,5', style: 'opacity:1;stroke-width:3' }, sample);
+    li.append(sample, text('span', t.label), text('span', String(n), 'n'));
+    list.append(li);
+  }
+}
+
+const nodes = new Map(GRAPH.nodes.map(n => [n.id, n]));
+const isAvailable = id => !UNAVAILABLE.has(nodes.get(id).status);
+
+// rootId: the facility the drawn graph is built around.
+// focusId: the facility shown in the side panel (clicked); never redraws.
+// replacements: simulated swaps, old OS ID -> new OS ID (memory only).
+const state = {
+  rootId: null, focusId: null, replacements: new Map(), visible: new Set(),
+  redirectedFrom: null,  // old OS ID the last search was redirected from
+  edges: [], suppliersOf: new Map(), buyersOf: new Map(),
+  highlight: () => {}, markFocus: () => {},
+};
+
+// A moved facility lives on under its new OS ID: follow new_os_id, the
+// way the API redirects an old OS ID.
+function followMoves(id) {
+  const seen = new Set();
+  while (nodes.get(id).status === 'moved' && nodes.get(id).new_os_id && !seen.has(id)) {
+    seen.add(id);
+    id = nodes.get(id).new_os_id;
+  }
+  return id;
+}
+
+// Old OS IDs that now resolve to each facility.
+const movedInto = new Map();
+for (const n of GRAPH.nodes) {
+  if (n.status !== 'moved') continue;
+  const target = followMoves(n.id);
+  if (target !== n.id) movedInto.set(target, [...(movedInto.get(target) || []), n.id]);
+}
+
+function resolveSupplier(id) {
+  const seen = new Set();
+  id = followMoves(id);
+  while (state.replacements.has(id) && !seen.has(id)) {
+    seen.add(id);
+    id = followMoves(state.replacements.get(id));
+  }
+  return id;
+}
+
+// Build the working edges:
+// - moved facilities are redirected automatically: their buyers buy from
+//   the new OS ID, and their own suppliers now supply the new OS ID;
+// - simulated replacements: a replaced facility stops buying, and whoever
+//   bought from it buys from its replacement instead.
+function rebuildEdges() {
+  const index = new Map();
+  state.edges = [];
+  for (const edge of GRAPH.edges) {
+    const buyer = followMoves(edge.buyer);
+    if (state.replacements.has(buyer)) continue;
+    const supplier = resolveSupplier(edge.supplier);
+    if (supplier === buyer) continue;
+    const redirected = followMoves(edge.supplier) !== edge.supplier;
+    const key = buyer + '>' + supplier;
+    const seen = index.get(key);
+    if (seen) {
+      // The same link reached both directly and through a redirect: it is
+      // a real link, so keep it as direct.
+      seen.redirected = seen.redirected && redirected;
+      continue;
+    }
+    const e = { buyer, supplier, redirected,
+      from: redirected ? edge.supplier : null, replaced: supplier !== followMoves(edge.supplier) };
+    index.set(key, e);
+    state.edges.push(e);
+  }
+  state.suppliersOf = new Map(GRAPH.nodes.map(n => [n.id, []]));
+  state.buyersOf = new Map(GRAPH.nodes.map(n => [n.id, []]));
+  for (const { buyer, supplier } of state.edges) {
+    state.suppliersOf.get(buyer).push(supplier);
+    state.buyersOf.get(supplier).push(buyer);
+  }
+}
+
+// Everything reachable from `start` following `next` (start excluded).
+function reach(start, next) {
+  const seen = new Set(), stack = [start];
+  while (stack.length) {
+    for (const id of next.get(stack.pop())) {
+      if (!seen.has(id)) { seen.add(id); stack.push(id); }
+    }
+  }
+  return seen;
+}
+
+// Complete brand -> raw-material paths through `id` across the whole
+// graph: [all, fully available].
+function countPaths(id) {
+  const memo = new Map();
+  const walk = (cur, next, dir) => {
+    const key = cur + dir;
+    if (memo.has(key)) return memo.get(key);
+    const outs = next.get(cur);
+    let all = 1, ok = 1;
+    if (outs.length) {
+      all = 0; ok = 0;
+      for (const x of outs) { const [a, o] = walk(x, next, dir); all += a; ok += o; }
+    }
+    const v = [all, isAvailable(cur) ? ok : 0];
+    memo.set(key, v);
+    return v;
+  };
+  const [upAll, upOk] = walk(id, state.suppliersOf, '>');
+  const [downAll, downOk] = walk(id, state.buyersOf, '<');
+  return [upAll * downAll, upOk * downOk];
+}
+
+function el(tag, attrs = {}, parent) {
+  const e = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+function truncate(text, max) {
+  return text.length > max ? text.slice(0, max - 1) + '…' : text;
+}
+
+// Draw the graph of every chain through `selectedId`. Only the search box,
+// "Ejemplo al azar", "Create Graph for this Facility" and replacements
+// call this.
+function render(selectedId, focusId = selectedId, { keepView = false } = {}) {
+  const sel = nodes.get(selectedId);
+  if (!sel) return;
+  history.replaceState(null, '', '#' + encodeURIComponent(selectedId));
+  state.rootId = selectedId;
+  const { suppliersOf, buyersOf } = state;
+
+  const upstream = reach(selectedId, suppliersOf);    // who supplies it, recursively
+  const downstream = reach(selectedId, buyersOf);     // who buys from it, recursively
+  const visible = new Set([selectedId, ...upstream, ...downstream]);
+
+  const edges = state.edges.filter(({ buyer, supplier }) =>
+    (supplier !== selectedId && upstream.has(supplier) &&
+      (buyer === selectedId || upstream.has(buyer))) ||
+    (buyer !== selectedId && downstream.has(buyer) &&
+      (supplier === selectedId || downstream.has(supplier))));
+
+  // An edge is green when at least one complete path through it, within
+  // the drawn graph, has every facility available; otherwise red.
+  const visSup = new Map([...visible].map(id => [id, []]));
+  const visBuy = new Map([...visible].map(id => [id, []]));
+  for (const e of edges) { visSup.get(e.buyer).push(e.supplier); visBuy.get(e.supplier).push(e.buyer); }
+  const memoUp = new Map(), memoDown = new Map();
+  const okUp = id => {
+    if (!memoUp.has(id)) {
+      const s = visSup.get(id);
+      memoUp.set(id, isAvailable(id) && (s.length === 0 || s.some(okUp)));
+    }
+    return memoUp.get(id);
+  };
+  const okDown = id => {
+    if (!memoDown.has(id)) {
+      const b = visBuy.get(id);
+      memoDown.set(id, isAvailable(id) && (b.length === 0 || b.some(okDown)));
+    }
+    return memoDown.get(id);
+  };
+
+  // Columns by tier; order rows by the average row of neighbours (a few
+  // sweeps of the barycenter heuristic) to cut edge crossings.
+  const cols = [0, 1, 2, 3, 4].map(t => [...visible].filter(id => nodes.get(id).tier === t));
+  cols.forEach(c => c.sort((a, b) => nodes.get(a).name.localeCompare(nodes.get(b).name)));
+  const rowOf = new Map();
+  const index = () => cols.forEach(c => c.forEach((id, i) => rowOf.set(id, i)));
+  index();
+  const neighbours = id => [...visSup.get(id), ...visBuy.get(id)];
+  for (let sweep = 0; sweep < 4; sweep++) {
+    for (const c of cols) {
+      const score = new Map(c.map(id => {
+        const ns = neighbours(id);
+        return [id, ns.length ? ns.reduce((s, x) => s + rowOf.get(x), 0) / ns.length : rowOf.get(id)];
+      }));
+      c.sort((a, b) => score.get(a) - score.get(b));
+    }
+    index();
+  }
+
+  const maxChars = Math.floor((NODE_W - 20) / 7);
+  const subChars = Math.floor((NODE_W - 20) / 6.6);  // monospace line
+
+  const maxRows = Math.max(...cols.map(c => c.length), 1);
+  const width = LEFT * 2 + 5 * NODE_W + 4 * COL_GAP;
+  const height = TOP + maxRows * (NODE_H + ROW_GAP) + 10;
+  const pos = new Map();
+  cols.forEach((c, t) => {
+    const offset = (maxRows - c.length) * (NODE_H + ROW_GAP) / 2;  // centre short columns
+    c.forEach((id, i) => pos.set(id, {
+      x: LEFT + t * (NODE_W + COL_GAP),
+      y: TOP + offset + i * (NODE_H + ROW_GAP),
+    }));
+  });
+
+  const svg = el('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'img',
+    'aria-label': `Cadena de suministro de ${sel.name}` });
+  Object.entries(GRAPH.tiers).forEach(([t, label]) => {
+    const title = el('text', { x: LEFT + t * (NODE_W + COL_GAP), y: 16, class: 'col-title' }, svg);
+    title.textContent = `Nivel ${t} · ${label}`;
+  });
+
+  const edgeEls = [], lineCounts = {};
+  const edgeLayer = el('g', {}, svg);
+  for (const e of edges) {
+    const a = pos.get(e.buyer), b = pos.get(e.supplier);
+    const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2, x2 = b.x, y2 = b.y + NODE_H / 2;
+    const mx = (x1 + x2) / 2;
+    const status = nodes.get(e.supplier).status;
+    const ok = okDown(e.buyer) && okUp(e.supplier);
+    const elsewhere = !ok && isAvailable(e.supplier);
+    // A redirected line keeps the redirect colour unless the new
+    // supplier is itself unavailable.
+    const look = e.redirected && isAvailable(e.supplier) ? 'redirected' : status;
+    const kind = elsewhere ? 'blocked' : look;
+    lineCounts[kind] = (lineCounts[kind] || 0) + 1;
+    const p = el('path', { class: `edge st-${look}` + (elsewhere ? ' blocked-elsewhere' : ''),
+      d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}` }, edgeLayer);
+    el('title', {}, p).textContent = LINE_TYPES.find(t => t.key === kind).label +
+      (e.redirected ? ` · was ${e.from}` : '') +
+      (elsewhere ? ` (supplier: ${STATUS[status].label})` : '');
+    edgeEls.push({ ...e, el: p });
+  }
+  renderLineLegend(lineCounts);
+
+  const nodeEls = new Map();
+  for (const id of visible) {
+    const n = nodes.get(id), { x, y } = pos.get(id);
+    const cls = ['node'];
+    if (id === selectedId) cls.push('selected');
+    if (!isAvailable(id)) cls.push('down');
+    if (n.status === 'candidate') cls.push('cand');
+    const g = el('g', { class: cls.join(' '), transform: `translate(${x},${y})`, tabindex: 0 }, svg);
+    el('rect', { class: 'box', width: NODE_W, height: NODE_H, rx: 6 }, g);
+    el('rect', { width: 4, height: NODE_H, rx: 2, style: `fill:${TIER_COLORS[n.tier]};stroke:none` }, g);
+    const name = el('text', { x: 12, y: 18 }, g);
+    name.textContent = truncate(n.name, maxChars);
+    const sub = el('text', { x: 12, y: 34, class: 'sub' }, g);
+    const tag = STATUS[n.status].short;
+    sub.textContent = n.tier === 0 ? 'marca ficticia'
+      : truncate((tag ? tag + ' · ' : '') + `${n.id} · ${n.country}`, subChars);
+    el('title', {}, g).textContent = `${n.name}\n${n.address}\n${STATUS[n.status].label}`;
+    g.addEventListener('click', ev => { ev.stopPropagation(); focus(id); });
+    g.addEventListener('keydown', ev => { if (ev.key === 'Enter') focus(id); });
+    g.addEventListener('mouseenter', () => highlight(id));
+    // Leaving a node goes back to the clicked node's path, if any.
+    g.addEventListener('mouseleave', () =>
+      highlight(state.focusId !== state.rootId ? state.focusId : null));
+    nodeEls.set(id, g);
+  }
+
+  // Light up the chain that runs through a node, dim the rest.
+  function highlight(id) {
+    if (!id || !visible.has(id)) {
+      edgeEls.forEach(e => e.el.classList.remove('hot', 'dim'));
+      nodeEls.forEach(g => g.classList.remove('dim'));
+      return;
+    }
+    const up = reach(id, visSup), down = reach(id, visBuy);
+    const on = new Set([id, ...up, ...down]);
+    edgeEls.forEach(e => {
+      const hot = on.has(e.buyer) && on.has(e.supplier);
+      e.el.classList.toggle('hot', hot);
+      e.el.classList.toggle('dim', !hot);
+    });
+    nodeEls.forEach((g, nid) => g.classList.toggle('dim', !on.has(nid)));
+  }
+
+  state.highlight = highlight;
+  state.markFocus = id => nodeEls.forEach((g, nid) =>
+    g.classList.toggle('focused', nid === id && id !== state.rootId));
+  state.visible = visible;
+
+  viewport.mount(svg, width, height, keepView);
+  renderReplacements();
+  focus(visible.has(focusId) ? focusId : selectedId);
+}
+
+// Show a facility in the side panel and light up its path, without
+// touching the layout.
+function focus(id) {
+  state.focusId = id;
+  state.markFocus(id);
+  state.highlight(id !== state.rootId ? id : null);
+  renderDetails(nodes.get(id));
+}
+
+function replace(oldId, newId) {
+  state.replacements.set(oldId, newId);
+  rebuildEdges();
+  const root = state.rootId === oldId ? newId : state.rootId;
+  render(root, newId, { keepView: true });
+}
+
+function undoReplacements() {
+  state.replacements.clear();
+  rebuildEdges();
+  render(state.rootId, state.rootId, { keepView: true });
+}
+
+function renderReplacements() {
+  const bar = document.getElementById('replacements');
+  bar.replaceChildren();
+  bar.classList.toggle('on', state.replacements.size > 0);
+  if (!state.replacements.size) return;
+  bar.append(text('b', `Reemplazos simulados (${state.replacements.size}):`));
+  for (const [from, to] of state.replacements) {
+    bar.append(text('span', `${truncate(nodes.get(from).name, 28)} → ${truncate(nodes.get(to).name, 28)}`));
+  }
+  const undo = text('button', 'Deshacer todo', 'small');
+  undo.addEventListener('click', undoReplacements);
+  bar.append(undo);
+}
+
+function text(tag, value, cls) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  e.textContent = value;
+  return e;
+}
+
+function recommendationCard(n, rec) {
+  const m = nodes.get(rec.id);
+  const card = document.createElement('div');
+  card.className = 'rec';
+  const head = document.createElement('div');
+  head.className = 'rec-head';
+  head.append(text('div', m.name, 'rec-name'),
+    text('div', `${Math.round(rec.score * 100)}%`, 'rec-score'));
+  card.append(head);
+  card.append(text('div', `${m.id} · ${m.country} · ${rec.km.toLocaleString('es')} km` +
+    (m.status === 'candidate' ? ' · candidata' : ''), 'rec-meta'));
+
+  const bars = document.createElement('div');
+  bars.className = 'bars';
+  for (const [key, label] of PARTS) {
+    const v = rec.parts[key];
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    const fill = document.createElement('span');
+    fill.style.width = `${Math.round(v * 100)}%`;
+    bar.append(fill);
+    bars.append(text('span', label), bar, text('span', `${Math.round(v * 100)}%`));
+  }
+  card.append(bars);
+  if (rec.likely_duplicate) card.append(text('span', 'posible duplicado activo de la misma fábrica', 'flag dup'));
+  if (rec.score < LOW_SCORE) card.append(text('span', 'similitud baja', 'flag low'));
+
+  const actions = document.createElement('div');
+  actions.className = 'rec-actions';
+  const use = text('button', 'Simulate switch', 'small');
+  use.addEventListener('click', () => replace(n.id, m.id));
+  const see = text('button',
+    state.visible.has(m.id) ? 'Ver en el grafo' : 'Create Graph', 'small');
+  see.addEventListener('click', () => state.visible.has(m.id) ? focus(m.id) : select(m.id));
+  actions.append(use, see);
+  card.append(actions);
+  return card;
+}
+
+function renderDetails(n) {
+  const aside = document.getElementById('details');
+  const { suppliersOf, buyersOf } = state;
+  // Counts cover the whole graph, not only what is drawn now.
+  const upstream = reach(n.id, suppliersOf), downstream = reach(n.id, buyersOf);
+  const directSup = suppliersOf.get(n.id).length, directBuy = buyersOf.get(n.id).length;
+  const [paths, okPaths] = countPaths(n.id);
+  const isRoot = n.id === state.rootId;
+  const down = !isAvailable(n.id);
+  const tierNote = { nombre: 'deducido del nombre', aleatorio: 'asignado al azar', ficticio: 'ficticio' }[n.tier_source];
+  const statusCls = down ? 'down' : n.status === 'candidate' ? 'cand' : 'up';
+
+  aside.innerHTML = `
+    <h2></h2>
+    <div class="osid"></div>
+    <div class="status ${statusCls}"><b id="d-status"></b><span id="d-status-note"></span></div>
+    <div class="status up" id="d-redirect" hidden><b>Redirigido</b><span></span></div>
+    ${isRoot
+      ? '<span class="badge">El grafo actual está centrado en esta fábrica</span>'
+      : '<button type="button" class="primary" id="create-graph">Create Graph for this Facility</button>' +
+        '<div class="hint" id="current-root"></div>'}
+    <div id="recs"></div>
+    <div class="stats">
+      <div class="stat"><b>${upstream.size}</b><span>proveedores en todo el grafo (${directSup} directos)</span></div>
+      <div class="stat"><b>${downstream.size}</b><span>clientes en todo el grafo (${directBuy} directos)</span></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><b class="ok">${okPaths.toLocaleString('es')}</b><span>rutas completas disponibles</span></div>
+      <div class="stat"><b class="${paths - okPaths ? 'bad' : ''}">${(paths - okPaths).toLocaleString('es')}</b><span>rutas completas bloqueadas</span></div>
+    </div>
+    <dl>
+      <dt>Nivel</dt><dd>${n.tier} · ${GRAPH.tiers[n.tier]} <span class="hint">(${tierNote})</span></dd>
+      <dt>País</dt><dd>${n.country || '—'}</dd>
+      <dt>Dirección</dt><dd id="d-address"></dd>
+      <dt>Reportada por</dt><dd id="d-contrib"></dd>
+      <dt id="d-prev-label" hidden>OS IDs anteriores</dt><dd id="d-prev" hidden></dd>
+    </dl>
+    ${n.tier === 0 ? '' : `<p><a href="http://localhost:6543/facilities/${encodeURIComponent(n.id)}" target="_blank" rel="noopener">Abrir en Open Supply Hub local ↗</a></p>`}
+    <p class="hint">Haz clic en un nodo para ver su información aquí, sin mover el grafo. Pasa el cursor para resaltar su ruta. Clic en el fondo para volver a la fábrica central.</p>`;
+
+  // Text from the data goes in with textContent, never as HTML.
+  aside.querySelector('h2').textContent = n.name;
+  aside.querySelector('.osid').textContent = n.tier === 0 ? n.id : `OS ID ${n.id}`;
+  aside.querySelector('#d-status').textContent = STATUS[n.status].label;
+  aside.querySelector('#d-status-note').textContent = STATUS[n.status].note;
+  aside.querySelector('#d-address').textContent = n.address;
+  aside.querySelector('#d-contrib').textContent = n.contributors.join(', ') || '—';
+  const previous = movedInto.get(n.id) || [];
+  if (previous.length) {
+    aside.querySelector('#d-prev-label').hidden = false;
+    const dd = aside.querySelector('#d-prev');
+    dd.hidden = false;
+    dd.textContent = previous.map(id => `${id} (${nodes.get(id).name})`).join(', ');
+  }
+  if (isRoot && state.redirectedFrom) {
+    const box = aside.querySelector('#d-redirect');
+    box.hidden = false;
+    box.querySelector('span').textContent =
+      ` El OS ID ${state.redirectedFrom} se movió a ${n.id}. Te trajimos aquí, como hace la API.`;
+  }
+  if (!isRoot) {
+    aside.querySelector('#current-root').textContent = `Grafo actual: ${nodes.get(state.rootId).name}`;
+    aside.querySelector('#create-graph').addEventListener('click', () => select(n.id));
+  }
+
+  if (down && n.status !== 'moved') {
+    const recs = aside.querySelector('#recs');
+    recs.append(text('h3', 'Similar facilities nearby'));
+    const list = n.recommendations;
+    if (!list.length) recs.append(text('p', 'No hay fábricas disponibles del mismo nivel.', 'hint'));
+    for (const r of list) recs.append(recommendationCard(n, r));
+    recs.append(text('p',
+      'Mismos campos que el matcher de dedupe-hub (país, nombre, dirección) más la distancia. ' +
+      'Nombre y dirección: similitud del coseno sobre TF-IDF de trigramas de caracteres. ' +
+      'Solo fábricas disponibles del mismo nivel. Pesos: nombre 35%, dirección 25%, distancia 25%, país 15%.',
+      'hint'));
+  }
+}
+
+// The graph's own viewport: fit, zoom, pan (drag or scroll) and lock.
+// Zoom resizes the SVG inside a scroll container, so the browser's own
+// vertical and horizontal scrollbars do the panning.
+const viewport = (() => {
+  const canvas = document.getElementById('canvas');
+  const stage = document.getElementById('stage');
+  const MIN = 0.1, MAX = 3, FIT_MAX = 1.25, STEP = 1.25;
+  const v = { svg: null, w: 0, h: 0, scale: 1, locked: false, userMoved: false };
+  const clamp = s => Math.min(MAX, Math.max(MIN, s));
+
+  function size() {
+    v.svg.setAttribute('width', Math.round(v.w * v.scale));
+    v.svg.setAttribute('height', Math.round(v.h * v.scale));
+    document.getElementById('z-level').textContent = `${Math.round(v.scale * 100)}%`;
+    document.getElementById('z-in').disabled = v.locked || v.scale >= MAX;
+    document.getElementById('z-out').disabled = v.locked || v.scale <= MIN;
+  }
+
+  // Scale to fit the component and centre the graph.
+  function fit() {
+    if (!v.svg) return;
+    const pad = 32;
+    v.scale = clamp(Math.min((canvas.clientWidth - pad) / v.w,
+                             (canvas.clientHeight - pad) / v.h, FIT_MAX));
+    v.userMoved = false;
+    size();
+    canvas.scrollLeft = (canvas.scrollWidth - canvas.clientWidth) / 2;
+    canvas.scrollTop = (canvas.scrollHeight - canvas.clientHeight) / 2;
+  }
+
+  // Zoom keeping the point under (x, y) still; default: the centre.
+  function zoomTo(scale, x, y) {
+    if (!v.svg || v.locked) return;
+    const box = canvas.getBoundingClientRect();
+    x = x ?? box.left + canvas.clientWidth / 2;
+    y = y ?? box.top + canvas.clientHeight / 2;
+    const before = v.svg.getBoundingClientRect();
+    const gx = (x - before.left) / v.scale, gy = (y - before.top) / v.scale;
+    v.scale = clamp(scale);
+    v.userMoved = true;
+    size();
+    const after = v.svg.getBoundingClientRect();
+    canvas.scrollLeft += after.left + gx * v.scale - x;
+    canvas.scrollTop += after.top + gy * v.scale - y;
+  }
+
+  function setLocked(locked) {
+    v.locked = locked;
+    canvas.classList.toggle('locked', locked);
+    const btn = document.getElementById('z-lock');
+    btn.setAttribute('aria-pressed', String(locked));
+    btn.textContent = locked ? '🔒 Bloqueado' : '🔓 Bloquear';
+    btn.title = locked ? 'Desbloquear movimiento (L)' : 'Bloquear movimiento (L)';
+    document.getElementById('view-hint').textContent = locked
+      ? 'Vista bloqueada: no se puede mover ni hacer zoom'
+      : 'Arrastra o usa scroll para moverte · Ctrl + rueda para zoom';
+    size();
+  }
+
+  function mount(svg, w, h, keepView) {
+    const scroll = [canvas.scrollLeft, canvas.scrollTop];
+    v.svg = svg; v.w = w; v.h = h;
+    stage.replaceChildren(svg);
+    if (keepView && v.userMoved) {
+      size();
+      [canvas.scrollLeft, canvas.scrollTop] = scroll;
+    } else {
+      fit();
+    }
+  }
+
+  // Ctrl/⌘ + wheel (and trackpad pinch) zooms at the cursor; a plain
+  // wheel scrolls natively, vertically or horizontally (Shift / trackpad).
+  canvas.addEventListener('wheel', ev => {
+    if (v.locked) { ev.preventDefault(); return; }
+    if (ev.ctrlKey || ev.metaKey) {
+      ev.preventDefault();
+      zoomTo(v.scale * Math.exp(-ev.deltaY * 0.0015), ev.clientX, ev.clientY);
+    } else {
+      v.userMoved = true;
+    }
+  }, { passive: false });
+
+  // Drag to pan. A drag of more than a few pixels swallows the click that
+  // follows, so it does not select a node or reset the panel.
+  let drag = null, swallowClick = false;
+  canvas.addEventListener('pointerdown', ev => {
+    if (v.locked || ev.button !== 0) return;
+    drag = { x: ev.clientX, y: ev.clientY, left: canvas.scrollLeft, top: canvas.scrollTop, moved: false };
+  });
+  window.addEventListener('pointermove', ev => {
+    if (!drag) return;
+    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    canvas.classList.add('dragging');
+    canvas.scrollLeft = drag.left - dx;
+    canvas.scrollTop = drag.top - dy;
+  });
+  window.addEventListener('pointerup', () => {
+    if (drag?.moved) { swallowClick = true; v.userMoved = true; }
+    drag = null;
+    canvas.classList.remove('dragging');
+  });
+  canvas.addEventListener('click', ev => {
+    if (swallowClick) { swallowClick = false; ev.stopPropagation(); }
+  }, true);
+
+  document.getElementById('z-fit').addEventListener('click', fit);
+  document.getElementById('z-in').addEventListener('click', () => zoomTo(v.scale * STEP));
+  document.getElementById('z-out').addEventListener('click', () => zoomTo(v.scale / STEP));
+  document.getElementById('z-lock').addEventListener('click', () => setLocked(!v.locked));
+  document.addEventListener('keydown', ev => {
+    if (ev.target.closest?.('input, textarea') || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === '+' || ev.key === '=') zoomTo(v.scale * STEP);
+    else if (ev.key === '-' || ev.key === '_') zoomTo(v.scale / STEP);
+    else if (ev.key === '0') fit();
+    else if (ev.key === 'l' || ev.key === 'L') setLocked(!v.locked);
+  });
+  // Keep the graph fitted when the window changes size, unless the user
+  // has zoomed or moved it.
+  window.addEventListener('resize', () => { if (!v.userMoved) fit(); });
+
+  return { mount, fit, zoomTo, setLocked, state: v };
+})();
+
+function select(id) {
+  const target = followMoves(id);
+  state.redirectedFrom = target !== id ? id : null;
+  document.getElementById('search').value = target;
+  render(target);
+  state.redirectedFrom = null;  // the notice shows once, for this graph
+}
+
+function resolveQuery(q) {
+  q = q.trim();
+  if (!q) return null;
+  const exact = q.split(' — ')[0].toUpperCase();
+  if (nodes.has(exact)) return exact;
+  for (const n of GRAPH.nodes) if (n.id.toUpperCase() === exact) return n.id;
+  const lower = q.toLowerCase();
+  const hit = GRAPH.nodes.find(n => n.name.toLowerCase().includes(lower));
+  return hit ? hit.id : null;
+}
+
+function init() {
+  rebuildEdges();
+  const legendBox = document.getElementById('line-legend');
+  const lgToggle = document.getElementById('lg-toggle');
+  lgToggle.addEventListener('click', () => {
+    const collapsed = legendBox.classList.toggle('collapsed');
+    lgToggle.textContent = collapsed ? 'Show' : 'Hide';
+    lgToggle.setAttribute('aria-expanded', String(!collapsed));
+  });
+  document.getElementById('disclaimer').textContent = '⚠️ ' + GRAPH.disclaimer;
+  const legend = document.getElementById('legend');
+  Object.entries(GRAPH.tiers).forEach(([t, label]) => {
+    const span = document.createElement('span');
+    const sw = document.createElement('i');
+    sw.style.background = TIER_COLORS[t];
+    span.append(sw, `${t} ${label}`);
+    legend.append(span);
+  });
+
+  const options = document.getElementById('options');
+  for (const n of GRAPH.nodes) {
+    const o = document.createElement('option');
+    o.value = `${n.id} — ${n.name}`;
+    options.append(o);
+  }
+
+  const search = document.getElementById('search');
+  search.addEventListener('change', () => {
+    const id = resolveQuery(search.value);
+    if (id) select(id);
+  });
+  search.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter') { const id = resolveQuery(search.value); if (id) select(id); }
+  });
+
+  const withChain = GRAPH.nodes.filter(n => n.tier === 1 && isAvailable(n.id) &&
+    state.buyersOf.get(n.id).length);
+  document.getElementById('random').addEventListener('click', () =>
+    select(withChain[Math.floor(Math.random() * withChain.length)].id));
+
+  // Default: a finished-goods facility with a blocked supplier, to show
+  // the idea straight away.
+  const demo = withChain.find(n => {
+    const up = reach(n.id, state.suppliersOf);
+    return up.size >= 4 && up.size <= 12 && [...up].some(id => !isAvailable(id));
+  });
+  const fromHash = decodeURIComponent(location.hash.slice(1));
+  select(nodes.has(fromHash) ? fromHash : (demo || withChain[0] || GRAPH.nodes[0]).id);
+}
+
+init();
+document.getElementById('canvas').addEventListener('click', () => {
+  if (state.rootId) focus(state.rootId);
+});
+</script>
+</body>
+</html>
