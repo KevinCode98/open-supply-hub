@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prototipo: línea de producción por OS ID</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66;
+    --line: #d9d9d4; --edge: #b5b5ae; --focus: #1d1d1b;
+    --warn-bg: #fff4d6; --warn-ink: #6b4e00;
+    --t0: #6d4fc2; --t1: #1f7a8c; --t2: #c2702b; --t3: #3f8f4a; --t4: #a33b52;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #20201e; --ink: #ecece8; --muted: #a0a09a;
+      --line: #34342f; --edge: #55554f; --focus: #ecece8;
+      --warn-bg: #3a3014; --warn-ink: #f0d58a;
+      --t0: #9c84e6; --t1: #4fb3c7; --t2: #e39a5a; --t3: #6cc078; --t4: #d86a82;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--ink);
+  }
+  header {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+    padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel);
+  }
+  header h1 { font-size: 16px; margin: 0 12px 0 0; font-weight: 600; }
+  input[type=search] {
+    flex: 1 1 320px; max-width: 520px; padding: 8px 10px; font: inherit;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink);
+  }
+  button {
+    padding: 8px 12px; font: inherit; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--bg); color: var(--ink); cursor: pointer;
+  }
+  button:hover { border-color: var(--muted); }
+  .warn {
+    padding: 8px 20px; background: var(--warn-bg); color: var(--warn-ink); font-size: 13px;
+  }
+  main { display: grid; grid-template-columns: 1fr 340px; min-height: calc(100vh - 100px); }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  #canvas { overflow: auto; padding: 12px 8px 24px; }
+  aside { border-left: 1px solid var(--line); background: var(--panel); padding: 16px 18px; }
+  aside h2 { font-size: 15px; margin: 0 0 4px; }
+  aside .osid { font-family: ui-monospace, monospace; color: var(--muted); }
+  dl { margin: 14px 0; display: grid; grid-template-columns: 110px 1fr; gap: 6px 10px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  .stats { display: flex; gap: 10px; margin: 12px 0; }
+  .stat { flex: 1; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+  .stat b { display: block; font-size: 20px; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+  .hint { color: var(--muted); font-size: 12px; }
+  a { color: var(--t1); }
+  svg text { fill: var(--ink); font-size: 12px; }
+  svg .col-title { fill: var(--muted); font-size: 12px; font-weight: 600; }
+  svg .node rect { fill: var(--panel); stroke: var(--line); }
+  svg .node { cursor: pointer; }
+  svg .node:hover rect { stroke: var(--muted); }
+  svg .node.selected rect { stroke: var(--focus); stroke-width: 2; }
+  svg .node .sub { fill: var(--muted); font-size: 10.5px; font-family: ui-monospace, monospace; }
+  svg .edge { fill: none; stroke: var(--edge); stroke-width: 1.2; }
+  svg .edge.hot { stroke: var(--focus); stroke-width: 2; }
+  svg .dim { opacity: 0.25; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Línea de producción por OS ID</h1>
+  <input id="search" type="search" list="options"
+         placeholder="Escribe un OS ID o nombre de fábrica…" autocomplete="off">
+  <datalist id="options"></datalist>
+  <button id="random" type="button">Ejemplo al azar</button>
+  <div class="legend" id="legend"></div>
+</header>
+<div class="warn" id="disclaimer"></div>
+<main>
+  <div id="canvas"></div>
+  <aside id="details"></aside>
+</main>
+
+<script>
+const GRAPH = /*__GRAPH_DATA__*/null;
+
+const NODE_H = 44, COL_GAP = 44, ROW_GAP = 12, TOP = 34, LEFT = 8;
+let NODE_W = 200;
+const TIER_COLORS = ['var(--t0)', 'var(--t1)', 'var(--t2)', 'var(--t3)', 'var(--t4)'];
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+const nodes = new Map(GRAPH.nodes.map(n => [n.id, n]));
+const suppliersOf = new Map(), buyersOf = new Map();
+for (const n of GRAPH.nodes) { suppliersOf.set(n.id, []); buyersOf.set(n.id, []); }
+for (const { buyer, supplier } of GRAPH.edges) {
+  suppliersOf.get(buyer).push(supplier);
+  buyersOf.get(supplier).push(buyer);
+}
+
+// Everything reachable from `start` following `next` (start excluded).
+function reach(start, next) {
+  const seen = new Set(), stack = [start];
+  while (stack.length) {
+    for (const id of next.get(stack.pop())) {
+      if (!seen.has(id)) { seen.add(id); stack.push(id); }
+    }
+  }
+  return seen;
+}
+
+// Number of distinct brand -> ... -> raw material paths through `id`.
+function countPaths(id, upstream, downstream) {
+  const memo = new Map();
+  const walk = (cur, next, allowed) => {
+    const key = cur + (next === suppliersOf ? '>' : '<');
+    if (memo.has(key)) return memo.get(key);
+    const outs = next.get(cur).filter(x => allowed.has(x));
+    const v = outs.length ? outs.reduce((s, x) => s + walk(x, next, allowed), 0) : 1;
+    memo.set(key, v);
+    return v;
+  };
+  return walk(id, suppliersOf, upstream) * walk(id, buyersOf, downstream);
+}
+
+function el(tag, attrs = {}, parent) {
+  const e = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+function truncate(text, max) {
+  return text.length > max ? text.slice(0, max - 1) + '…' : text;
+}
+
+function render(selectedId) {
+  const sel = nodes.get(selectedId);
+  if (!sel) return;
+  history.replaceState(null, '', '#' + encodeURIComponent(selectedId));
+
+  const upstream = reach(selectedId, suppliersOf);    // who supplies it, recursively
+  const downstream = reach(selectedId, buyersOf);     // who buys from it, recursively
+  const visible = new Set([selectedId, ...upstream, ...downstream]);
+
+  const edges = GRAPH.edges.filter(({ buyer, supplier }) =>
+    (supplier !== selectedId && upstream.has(supplier) &&
+      (buyer === selectedId || upstream.has(buyer))) ||
+    (buyer !== selectedId && downstream.has(buyer) &&
+      (supplier === selectedId || downstream.has(supplier))));
+
+  // Columns by tier; order rows by the average row of neighbours (a few
+  // sweeps of the barycenter heuristic) to cut edge crossings.
+  const cols = [0, 1, 2, 3, 4].map(t => [...visible].filter(id => nodes.get(id).tier === t));
+  cols.forEach(c => c.sort((a, b) => nodes.get(a).name.localeCompare(nodes.get(b).name)));
+  const rowOf = new Map();
+  const index = () => cols.forEach(c => c.forEach((id, i) => rowOf.set(id, i)));
+  index();
+  const neighbours = id => edges.flatMap(e =>
+    e.buyer === id ? [e.supplier] : e.supplier === id ? [e.buyer] : []);
+  for (let sweep = 0; sweep < 4; sweep++) {
+    for (const c of cols) {
+      const score = new Map(c.map(id => {
+        const ns = neighbours(id);
+        return [id, ns.length ? ns.reduce((s, x) => s + rowOf.get(x), 0) / ns.length : rowOf.get(id)];
+      }));
+      c.sort((a, b) => score.get(a) - score.get(b));
+    }
+    index();
+  }
+
+  // Fit the five columns to the visible width (never narrower than 150px).
+  const avail = document.getElementById('canvas').clientWidth - 24;
+  NODE_W = Math.max(150, Math.min(240, Math.floor((avail - LEFT * 2 - 4 * COL_GAP) / 5)));
+  const maxChars = Math.floor((NODE_W - 20) / 7);
+
+  const maxRows = Math.max(...cols.map(c => c.length), 1);
+  // Centre short columns, but only within the first screenful, so the
+  // selected node of a large chain stays in view.
+  const viewRows = Math.max(1, Math.floor((window.innerHeight - 180) / (NODE_H + ROW_GAP)));
+  const width = LEFT * 2 + 5 * NODE_W + 4 * COL_GAP;
+  const height = TOP + maxRows * (NODE_H + ROW_GAP) + 10;
+  const pos = new Map();
+  cols.forEach((c, t) => {
+    const offset = Math.max(0, (Math.min(maxRows, viewRows) - c.length)) * (NODE_H + ROW_GAP) / 2;
+    c.forEach((id, i) => pos.set(id, {
+      x: LEFT + t * (NODE_W + COL_GAP),
+      y: TOP + offset + i * (NODE_H + ROW_GAP),
+    }));
+  });
+
+  const svg = el('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'img',
+    'aria-label': `Cadena de suministro de ${sel.name}` });
+  Object.entries(GRAPH.tiers).forEach(([t, label]) => {
+    const title = el('text', { x: LEFT + t * (NODE_W + COL_GAP), y: 16, class: 'col-title' }, svg);
+    title.textContent = `Nivel ${t} · ${label}`;
+  });
+
+  const edgeEls = [];
+  const edgeLayer = el('g', {}, svg);
+  for (const e of edges) {
+    const a = pos.get(e.buyer), b = pos.get(e.supplier);
+    const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2, x2 = b.x, y2 = b.y + NODE_H / 2;
+    const mx = (x1 + x2) / 2;
+    const p = el('path', { class: 'edge', d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}` }, edgeLayer);
+    edgeEls.push({ ...e, el: p });
+  }
+
+  const nodeEls = new Map();
+  for (const id of visible) {
+    const n = nodes.get(id), { x, y } = pos.get(id);
+    const g = el('g', { class: 'node' + (id === selectedId ? ' selected' : ''),
+      transform: `translate(${x},${y})`, tabindex: 0 }, svg);
+    el('rect', { width: NODE_W, height: NODE_H, rx: 6 }, g);
+    el('rect', { width: 4, height: NODE_H, rx: 2, style: `fill:${TIER_COLORS[n.tier]};stroke:none` }, g);
+    const name = el('text', { x: 12, y: 18 }, g);
+    name.textContent = truncate(n.name, maxChars);
+    const sub = el('text', { x: 12, y: 34, class: 'sub' }, g);
+    sub.textContent = n.tier === 0 ? 'marca ficticia' : `${n.id} · ${n.country}`;
+    const tip = el('title', {}, g);
+    tip.textContent = `${n.name}\n${n.address}`;
+    g.addEventListener('click', () => select(id));
+    g.addEventListener('keydown', ev => { if (ev.key === 'Enter') select(id); });
+    g.addEventListener('mouseenter', () => highlight(id));
+    g.addEventListener('mouseleave', () => highlight(null));
+    nodeEls.set(id, g);
+  }
+
+  // Hovering a node lights up the chain that runs through it.
+  function highlight(id) {
+    if (!id) {
+      edgeEls.forEach(e => e.el.classList.remove('hot', 'dim'));
+      nodeEls.forEach(g => g.classList.remove('dim'));
+      return;
+    }
+    const up = reach(id, suppliersOf), down = reach(id, buyersOf);
+    const on = new Set([id, ...[...up].filter(x => visible.has(x)), ...[...down].filter(x => visible.has(x))]);
+    edgeEls.forEach(e => {
+      const hot = on.has(e.buyer) && on.has(e.supplier);
+      e.el.classList.toggle('hot', hot);
+      e.el.classList.toggle('dim', !hot);
+    });
+    nodeEls.forEach((g, nid) => g.classList.toggle('dim', !on.has(nid)));
+  }
+
+  const canvas = document.getElementById('canvas');
+  canvas.replaceChildren(svg);
+  renderDetails(sel, upstream, downstream);
+}
+
+function renderDetails(n, upstream, downstream) {
+  const aside = document.getElementById('details');
+  const directSup = suppliersOf.get(n.id).length, directBuy = buyersOf.get(n.id).length;
+  const paths = countPaths(n.id, upstream, downstream);
+  const tierNote = { nombre: 'deducido del nombre', aleatorio: 'asignado al azar', ficticio: 'ficticio' }[n.tier_source];
+  const link = n.tier === 0 ? '' :
+    `<p><a href="http://localhost:6543/facilities/${encodeURIComponent(n.id)}" target="_blank" rel="noopener">Abrir en Open Supply Hub local ↗</a></p>`;
+  aside.innerHTML = `
+    <h2></h2>
+    <div class="osid"></div>
+    <div class="stats">
+      <div class="stat"><b>${upstream.size}</b><span>proveedores en la cadena (${directSup} directos)</span></div>
+      <div class="stat"><b>${downstream.size}</b><span>clientes en la cadena (${directBuy} directos)</span></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><b>${paths.toLocaleString('es')}</b><span>rutas completas que pasan por aquí</span></div>
+    </div>
+    <dl>
+      <dt>Nivel</dt><dd>${n.tier} · ${GRAPH.tiers[n.tier]} <span class="hint">(${tierNote})</span></dd>
+      <dt>País</dt><dd>${n.country || '—'}</dd>
+      <dt>Dirección</dt><dd id="d-address"></dd>
+      <dt>Reportada por</dt><dd id="d-contrib"></dd>
+    </dl>
+    ${link}
+    <p class="hint">Haz clic en cualquier nodo para centrar la cadena en él. Pasa el cursor para resaltar su ruta.</p>`;
+  // Text from the data goes in with textContent, never as HTML.
+  aside.querySelector('h2').textContent = n.name;
+  aside.querySelector('.osid').textContent = n.tier === 0 ? n.id : `OS ID ${n.id}`;
+  aside.querySelector('#d-address').textContent = n.address;
+  aside.querySelector('#d-contrib').textContent = n.contributors.join(', ') || '—';
+}
+
+function select(id) {
+  document.getElementById('search').value = id;
+  render(id);
+}
+
+function resolveQuery(q) {
+  q = q.trim();
+  if (!q) return null;
+  const exact = q.split(' — ')[0].toUpperCase();
+  if (nodes.has(exact)) return exact;
+  for (const n of GRAPH.nodes) if (n.id.toUpperCase() === exact) return n.id;
+  const lower = q.toLowerCase();
+  const hit = GRAPH.nodes.find(n => n.name.toLowerCase().includes(lower));
+  return hit ? hit.id : null;
+}
+
+function init() {
+  document.getElementById('disclaimer').textContent = '⚠️ ' + GRAPH.disclaimer;
+  const legend = document.getElementById('legend');
+  Object.entries(GRAPH.tiers).forEach(([t, label]) => {
+    const span = document.createElement('span');
+    const sw = document.createElement('i');
+    sw.style.background = TIER_COLORS[t];
+    span.append(sw, `${t} ${label}`);
+    legend.append(span);
+  });
+
+  const options = document.getElementById('options');
+  for (const n of GRAPH.nodes) {
+    const o = document.createElement('option');
+    o.value = `${n.id} — ${n.name}`;
+    options.append(o);
+  }
+
+  const search = document.getElementById('search');
+  search.addEventListener('change', () => {
+    const id = resolveQuery(search.value);
+    if (id) select(id);
+  });
+  search.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter') { const id = resolveQuery(search.value); if (id) select(id); }
+  });
+
+  const withChain = GRAPH.nodes.filter(n => n.tier === 1 && buyersOf.get(n.id).length);
+  document.getElementById('random').addEventListener('click', () =>
+    select(withChain[Math.floor(Math.random() * withChain.length)].id));
+
+  const fromHash = decodeURIComponent(location.hash.slice(1));
+  select(nodes.has(fromHash) ? fromHash : (withChain[0] || GRAPH.nodes[0]).id);
+}
+
+init();
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    const id = decodeURIComponent(location.hash.slice(1));
+    if (nodes.has(id)) render(id);
+  }, 150);
+});
+</script>
+</body>
+</html>
