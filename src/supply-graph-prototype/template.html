@@ -10,6 +10,7 @@
     --line: #d9d9d4; --edge: #b5b5ae; --focus: #1d1d1b;
     --warn-bg: #fff4d6; --warn-ink: #6b4e00;
     --ok: #23915a; --bad: #d23b3b; --bad-bg: #fdeceb; --cand: #b08900;
+    --moved: #0f8fa6; --retired: #8b8b86;
     --t0: #6d4fc2; --t1: #2f6fb5; --t2: #c2702b; --t3: #b04a9a; --t4: #8a6d3b;
   }
   @media (prefers-color-scheme: dark) {
@@ -18,6 +19,7 @@
       --line: #34342f; --edge: #55554f; --focus: #ecece8;
       --warn-bg: #3a3014; --warn-ink: #f0d58a;
       --ok: #4cc283; --bad: #f06a6a; --bad-bg: #3a1f1f; --cand: #e0b93a;
+      --moved: #3cc3d9; --retired: #9a9a94;
       --t0: #9c84e6; --t1: #6ea4e6; --t2: #e39a5a; --t3: #d77cc2; --t4: #c4a06a;
     }
   }
@@ -86,6 +88,22 @@
   .controls button[aria-pressed=true] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
   .controls .level { min-width: 46px; text-align: center; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .controls .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 2px; }
+  .line-legend {
+    position: absolute; left: 16px; top: 12px; z-index: 2; min-width: 250px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.08); font-size: 12px;
+  }
+  .line-legend .lg-head {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 6px 8px 6px 12px; font-weight: 600;
+  }
+  .line-legend .lg-head button { padding: 2px 8px; font-size: 11.5px; }
+  .line-legend ul { list-style: none; margin: 0; padding: 2px 12px 10px; display: grid; gap: 5px; }
+  .line-legend li { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 8px; }
+  .line-legend li .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .line-legend li.zero { opacity: .45; }
+  .line-legend svg { display: block; }
+  .line-legend.collapsed ul { display: none; }
   .view-hint {
     position: absolute; left: 16px; bottom: 16px; z-index: 2; font-size: 11.5px; color: var(--muted);
     background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px;
@@ -147,8 +165,14 @@
   svg .node.focused rect.box { stroke: var(--t1); stroke-width: 3; }
   svg .node .sub { fill: var(--muted); font-size: 10.5px; font-family: ui-monospace, monospace; }
   svg .edge { fill: none; stroke-width: 1.6; opacity: 0.75; }
-  svg .edge.ok { stroke: var(--ok); }
-  svg .edge.blocked { stroke: var(--bad); stroke-dasharray: 5 3; }
+  /* Line colour = status of the supplying facility. */
+  svg .edge.st-active { stroke: var(--ok); }
+  svg .edge.st-candidate { stroke: var(--cand); }
+  svg .edge.st-closed { stroke: var(--bad); }
+  svg .edge.st-moved { stroke: var(--moved); }
+  svg .edge.st-retired { stroke: var(--retired); }
+  /* Supplier available, but every path through the line is blocked elsewhere. */
+  svg .edge.blocked-elsewhere { stroke-dasharray: 6 4; }
   svg .edge.hot { stroke-width: 3; opacity: 1; }
   svg .dim { opacity: 0.18; }
 </style>
@@ -163,8 +187,6 @@
   <div class="legends">
     <div class="legend" id="legend"></div>
     <div class="legend">
-      <span><i class="line" style="background:var(--ok)"></i>ruta disponible</span>
-      <span><i class="line" style="background:var(--bad)"></i>ruta bloqueada</span>
       <span><i class="box"></i>no disponible</span>
       <span><i class="dash"></i>candidata sin confirmar</span>
     </div>
@@ -183,6 +205,13 @@
       <button type="button" id="z-in" title="Acercar (+)" aria-label="Acercar">+</button>
       <span class="sep"></span>
       <button type="button" id="z-lock" aria-pressed="false" title="Bloquear movimiento (L)">🔓 Bloquear</button>
+    </div>
+    <div class="line-legend" id="line-legend" role="region" aria-label="Line colors">
+      <div class="lg-head">
+        <span>Line colors <span class="hint">· supplier status</span></span>
+        <button type="button" id="lg-toggle" aria-expanded="true">Hide</button>
+      </div>
+      <ul id="lg-items"></ul>
     </div>
     <div class="view-hint" id="view-hint">Arrastra o usa scroll para moverte · Ctrl + rueda para zoom</div>
   </div>
@@ -210,6 +239,38 @@ const STATUS = {
 };
 const PARTS = [['name', 'Nombre'], ['address', 'Dirección'], ['location', 'Distancia'], ['country', 'País']];
 const LOW_SCORE = 0.3;
+
+// Line legend, in English. `cls` is the edge's class, so the sample in
+// the legend is drawn with exactly the same CSS as the graph.
+const LINE_TYPES = [
+  { key: 'active',    cls: 'st-active',    label: 'Active supplier',
+    help: 'Supplier is open and at least one full path through this line works.' },
+  { key: 'candidate', cls: 'st-candidate', label: 'Candidate supplier',
+    help: 'Supplier was detected automatically and is not confirmed yet.' },
+  { key: 'closed',    cls: 'st-closed',    label: 'Closed supplier',
+    help: 'Supplier stopped operating. This link is broken.' },
+  { key: 'moved',     cls: 'st-moved',     label: 'Moved to a new OS ID',
+    help: 'Supplier now lives under another OS ID. Update the link.' },
+  { key: 'retired',   cls: 'st-retired',   label: 'Retired (not a facility)',
+    help: 'Supplier OS ID was retired. The API answers 410 Gone.' },
+  { key: 'blocked',   cls: 'st-active blocked-elsewhere', label: 'Blocked elsewhere in the chain',
+    help: 'Supplier is available (dashed line keeps its status colour), but every full path through this line hits an unavailable facility.' },
+];
+
+function renderLineLegend(counts) {
+  const list = document.getElementById('lg-items');
+  list.replaceChildren();
+  for (const t of LINE_TYPES) {
+    const li = document.createElement('li');
+    const n = counts[t.key] || 0;
+    if (!n) li.className = 'zero';
+    li.title = t.help;
+    const sample = el('svg', { width: 30, height: 10, 'aria-hidden': 'true' });
+    el('path', { class: 'edge ' + t.cls, d: 'M1,5 L29,5', style: 'opacity:1;stroke-width:3' }, sample);
+    li.append(sample, text('span', t.label), text('span', String(n), 'n'));
+    list.append(li);
+  }
+}
 
 const nodes = new Map(GRAPH.nodes.map(n => [n.id, n]));
 const isAvailable = id => !UNAVAILABLE.has(nodes.get(id).status);
@@ -376,18 +437,24 @@ function render(selectedId, focusId = selectedId, { keepView = false } = {}) {
     title.textContent = `Nivel ${t} · ${label}`;
   });
 
-  const edgeEls = [];
+  const edgeEls = [], lineCounts = {};
   const edgeLayer = el('g', {}, svg);
   for (const e of edges) {
     const a = pos.get(e.buyer), b = pos.get(e.supplier);
     const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2, x2 = b.x, y2 = b.y + NODE_H / 2;
     const mx = (x1 + x2) / 2;
+    const status = nodes.get(e.supplier).status;
     const ok = okDown(e.buyer) && okUp(e.supplier);
-    const p = el('path', { class: 'edge ' + (ok ? 'ok' : 'blocked'),
+    const elsewhere = !ok && isAvailable(e.supplier);
+    const kind = elsewhere ? 'blocked' : status;
+    lineCounts[kind] = (lineCounts[kind] || 0) + 1;
+    const p = el('path', { class: `edge st-${status}` + (elsewhere ? ' blocked-elsewhere' : ''),
       d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}` }, edgeLayer);
-    el('title', {}, p).textContent = ok ? 'Ruta disponible' : 'Ruta bloqueada';
+    el('title', {}, p).textContent = LINE_TYPES.find(t => t.key === kind).label +
+      (elsewhere ? ` (supplier: ${STATUS[status].label})` : '');
     edgeEls.push({ ...e, el: p });
   }
+  renderLineLegend(lineCounts);
 
   const nodeEls = new Map();
   for (const id of visible) {
@@ -740,6 +807,13 @@ function resolveQuery(q) {
 
 function init() {
   rebuildEdges();
+  const legendBox = document.getElementById('line-legend');
+  const lgToggle = document.getElementById('lg-toggle');
+  lgToggle.addEventListener('click', () => {
+    const collapsed = legendBox.classList.toggle('collapsed');
+    lgToggle.textContent = collapsed ? 'Show' : 'Hide';
+    lgToggle.setAttribute('aria-expanded', String(!collapsed));
+  });
   document.getElementById('disclaimer').textContent = '⚠️ ' + GRAPH.disclaimer;
   const legend = document.getElementById('legend');
   Object.entries(GRAPH.tiers).forEach(([t, label]) => {

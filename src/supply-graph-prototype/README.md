@@ -52,9 +52,12 @@ development data so the idea can be seen and discussed.
    to the central facility. The panel counts suppliers, buyers and complete
    brand-to-raw-material paths across the whole graph, and links to the
    location in the local OS Hub.
-4. Unavailable locations are drawn in red. An edge is green when at least
-   one complete path through it, within the drawn graph, has every
-   location available, and red (dashed) otherwise. Selecting an
+4. Unavailable locations are drawn in red. Each line takes the colour of
+   its supplier's status: green active, amber candidate, red closed, cyan
+   moved, grey retired. A line whose supplier is available but whose every
+   complete path, within the drawn graph, runs into an unavailable
+   location is dashed. A legend box in the graph (in English, with a count
+   per line type, and a Hide button) explains the colours. Selecting an
    unavailable location lists its recommended replacements with the
    per-field scores; **Usar como reemplazo** simulates the swap in the
    browser (whoever bought from it buys from the replacement) so the
