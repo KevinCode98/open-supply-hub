@@ -25,6 +25,7 @@
   body {
     margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
     background: var(--bg); color: var(--ink);
+    display: flex; flex-direction: column; height: 100vh; overflow: hidden;
   }
   header {
     display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
@@ -58,12 +59,40 @@
     background: var(--panel); font-size: 13px; align-items: center; gap: 10px; flex-wrap: wrap;
   }
   .replacements.on { display: flex; }
-  main { display: grid; grid-template-columns: 1fr 380px; min-height: calc(100vh - 110px); }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-  #canvas { overflow: auto; padding: 12px 8px 24px; }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 380px; }
+  @media (max-width: 900px) {
+    body { height: auto; overflow: auto; }
+    main { grid-template-columns: 1fr; }
+    .graph-pane { height: 65vh; }
+  }
+  .graph-pane { position: relative; min-width: 0; min-height: 0; }
+  /* The graph's own viewport: native vertical and horizontal scroll. */
+  #canvas { position: absolute; inset: 0; overflow: auto; cursor: grab; overscroll-behavior: contain; }
+  #canvas.dragging { cursor: grabbing; user-select: none; }
+  #canvas.locked { overflow: hidden; cursor: default; }
+  #stage {
+    display: grid; place-items: center; padding: 16px;
+    min-width: 100%; min-height: 100%; width: max-content; height: max-content;
+  }
+  #stage svg { display: block; }
+  .controls {
+    position: absolute; right: 16px; bottom: 16px; z-index: 2;
+    display: flex; align-items: center; gap: 4px; padding: 4px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.08);
+  }
+  .controls button { padding: 5px 10px; min-width: 32px; font-size: 13px; }
+  .controls button:disabled { opacity: .4; cursor: not-allowed; }
+  .controls button[aria-pressed=true] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  .controls .level { min-width: 46px; text-align: center; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .controls .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 2px; }
+  .view-hint {
+    position: absolute; left: 16px; bottom: 16px; z-index: 2; font-size: 11.5px; color: var(--muted);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px;
+  }
   aside {
     border-left: 1px solid var(--line); background: var(--panel); padding: 16px 18px;
-    overflow-y: auto; max-height: calc(100vh - 110px); position: sticky; top: 0;
+    overflow-y: auto; min-height: 0;
   }
   aside h2 { font-size: 15px; margin: 0 0 4px; }
   aside h3 { font-size: 13px; margin: 18px 0 8px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
@@ -144,7 +173,19 @@
 <div class="warn" id="disclaimer"></div>
 <div class="replacements" id="replacements"></div>
 <main>
-  <div id="canvas"></div>
+  <div class="graph-pane">
+    <div id="canvas"><div id="stage"></div></div>
+    <div class="controls" role="toolbar" aria-label="Controles del grafo">
+      <button type="button" id="z-fit" title="Centrar y ajustar al tamaño (0)">⤢ Centrar</button>
+      <span class="sep"></span>
+      <button type="button" id="z-out" title="Alejar (−)" aria-label="Alejar">−</button>
+      <span class="level" id="z-level" aria-live="polite">100%</span>
+      <button type="button" id="z-in" title="Acercar (+)" aria-label="Acercar">+</button>
+      <span class="sep"></span>
+      <button type="button" id="z-lock" aria-pressed="false" title="Bloquear movimiento (L)">🔓 Bloquear</button>
+    </div>
+    <div class="view-hint" id="view-hint">Arrastra o usa scroll para moverte · Ctrl + rueda para zoom</div>
+  </div>
   <aside id="details"></aside>
 </main>
 
@@ -152,7 +193,7 @@
 const GRAPH = /*__GRAPH_DATA__*/null;
 
 const NODE_H = 44, COL_GAP = 44, ROW_GAP = 12, TOP = 34, LEFT = 8;
-let NODE_W = 200;
+const NODE_W = 200;
 const TIER_COLORS = ['var(--t0)', 'var(--t1)', 'var(--t2)', 'var(--t3)', 'var(--t4)'];
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const UNAVAILABLE = new Set(GRAPH.unavailable);
@@ -256,7 +297,7 @@ function truncate(text, max) {
 // Draw the graph of every chain through `selectedId`. Only the search box,
 // "Ejemplo al azar", "Create Graph for this Facility" and replacements
 // call this.
-function render(selectedId, focusId = selectedId) {
+function render(selectedId, focusId = selectedId, { keepView = false } = {}) {
   const sel = nodes.get(selectedId);
   if (!sel) return;
   history.replaceState(null, '', '#' + encodeURIComponent(selectedId));
@@ -313,21 +354,15 @@ function render(selectedId, focusId = selectedId) {
     index();
   }
 
-  // Fit the five columns to the visible width (never narrower than 150px).
-  const avail = document.getElementById('canvas').clientWidth - 24;
-  NODE_W = Math.max(150, Math.min(240, Math.floor((avail - LEFT * 2 - 4 * COL_GAP) / 5)));
   const maxChars = Math.floor((NODE_W - 20) / 7);
   const subChars = Math.floor((NODE_W - 20) / 6.6);  // monospace line
 
   const maxRows = Math.max(...cols.map(c => c.length), 1);
-  // Centre short columns, but only within the first screenful, so the
-  // selected node of a large chain stays in view.
-  const viewRows = Math.max(1, Math.floor((window.innerHeight - 180) / (NODE_H + ROW_GAP)));
   const width = LEFT * 2 + 5 * NODE_W + 4 * COL_GAP;
   const height = TOP + maxRows * (NODE_H + ROW_GAP) + 10;
   const pos = new Map();
   cols.forEach((c, t) => {
-    const offset = Math.max(0, (Math.min(maxRows, viewRows) - c.length)) * (NODE_H + ROW_GAP) / 2;
+    const offset = (maxRows - c.length) * (NODE_H + ROW_GAP) / 2;  // centre short columns
     c.forEach((id, i) => pos.set(id, {
       x: LEFT + t * (NODE_W + COL_GAP),
       y: TOP + offset + i * (NODE_H + ROW_GAP),
@@ -402,7 +437,7 @@ function render(selectedId, focusId = selectedId) {
     g.classList.toggle('focused', nid === id && id !== state.rootId));
   state.visible = visible;
 
-  document.getElementById('canvas').replaceChildren(svg);
+  viewport.mount(svg, width, height, keepView);
   renderReplacements();
   focus(visible.has(focusId) ? focusId : selectedId);
 }
@@ -420,13 +455,13 @@ function replace(oldId, newId) {
   state.replacements.set(oldId, newId);
   rebuildEdges();
   const root = state.rootId === oldId ? newId : state.rootId;
-  render(root, newId);
+  render(root, newId, { keepView: true });
 }
 
 function undoReplacements() {
   state.replacements.clear();
   rebuildEdges();
-  render(state.rootId);
+  render(state.rootId, state.rootId, { keepView: true });
 }
 
 function renderReplacements() {
@@ -561,6 +596,132 @@ function renderDetails(n) {
   }
 }
 
+// The graph's own viewport: fit, zoom, pan (drag or scroll) and lock.
+// Zoom resizes the SVG inside a scroll container, so the browser's own
+// vertical and horizontal scrollbars do the panning.
+const viewport = (() => {
+  const canvas = document.getElementById('canvas');
+  const stage = document.getElementById('stage');
+  const MIN = 0.1, MAX = 3, FIT_MAX = 1.25, STEP = 1.25;
+  const v = { svg: null, w: 0, h: 0, scale: 1, locked: false, userMoved: false };
+  const clamp = s => Math.min(MAX, Math.max(MIN, s));
+
+  function size() {
+    v.svg.setAttribute('width', Math.round(v.w * v.scale));
+    v.svg.setAttribute('height', Math.round(v.h * v.scale));
+    document.getElementById('z-level').textContent = `${Math.round(v.scale * 100)}%`;
+    document.getElementById('z-in').disabled = v.locked || v.scale >= MAX;
+    document.getElementById('z-out').disabled = v.locked || v.scale <= MIN;
+  }
+
+  // Scale to fit the component and centre the graph.
+  function fit() {
+    if (!v.svg) return;
+    const pad = 32;
+    v.scale = clamp(Math.min((canvas.clientWidth - pad) / v.w,
+                             (canvas.clientHeight - pad) / v.h, FIT_MAX));
+    v.userMoved = false;
+    size();
+    canvas.scrollLeft = (canvas.scrollWidth - canvas.clientWidth) / 2;
+    canvas.scrollTop = (canvas.scrollHeight - canvas.clientHeight) / 2;
+  }
+
+  // Zoom keeping the point under (x, y) still; default: the centre.
+  function zoomTo(scale, x, y) {
+    if (!v.svg || v.locked) return;
+    const box = canvas.getBoundingClientRect();
+    x = x ?? box.left + canvas.clientWidth / 2;
+    y = y ?? box.top + canvas.clientHeight / 2;
+    const before = v.svg.getBoundingClientRect();
+    const gx = (x - before.left) / v.scale, gy = (y - before.top) / v.scale;
+    v.scale = clamp(scale);
+    v.userMoved = true;
+    size();
+    const after = v.svg.getBoundingClientRect();
+    canvas.scrollLeft += after.left + gx * v.scale - x;
+    canvas.scrollTop += after.top + gy * v.scale - y;
+  }
+
+  function setLocked(locked) {
+    v.locked = locked;
+    canvas.classList.toggle('locked', locked);
+    const btn = document.getElementById('z-lock');
+    btn.setAttribute('aria-pressed', String(locked));
+    btn.textContent = locked ? '🔒 Bloqueado' : '🔓 Bloquear';
+    btn.title = locked ? 'Desbloquear movimiento (L)' : 'Bloquear movimiento (L)';
+    document.getElementById('view-hint').textContent = locked
+      ? 'Vista bloqueada: no se puede mover ni hacer zoom'
+      : 'Arrastra o usa scroll para moverte · Ctrl + rueda para zoom';
+    size();
+  }
+
+  function mount(svg, w, h, keepView) {
+    const scroll = [canvas.scrollLeft, canvas.scrollTop];
+    v.svg = svg; v.w = w; v.h = h;
+    stage.replaceChildren(svg);
+    if (keepView && v.userMoved) {
+      size();
+      [canvas.scrollLeft, canvas.scrollTop] = scroll;
+    } else {
+      fit();
+    }
+  }
+
+  // Ctrl/⌘ + wheel (and trackpad pinch) zooms at the cursor; a plain
+  // wheel scrolls natively, vertically or horizontally (Shift / trackpad).
+  canvas.addEventListener('wheel', ev => {
+    if (v.locked) { ev.preventDefault(); return; }
+    if (ev.ctrlKey || ev.metaKey) {
+      ev.preventDefault();
+      zoomTo(v.scale * Math.exp(-ev.deltaY * 0.0015), ev.clientX, ev.clientY);
+    } else {
+      v.userMoved = true;
+    }
+  }, { passive: false });
+
+  // Drag to pan. A drag of more than a few pixels swallows the click that
+  // follows, so it does not select a node or reset the panel.
+  let drag = null, swallowClick = false;
+  canvas.addEventListener('pointerdown', ev => {
+    if (v.locked || ev.button !== 0) return;
+    drag = { x: ev.clientX, y: ev.clientY, left: canvas.scrollLeft, top: canvas.scrollTop, moved: false };
+  });
+  window.addEventListener('pointermove', ev => {
+    if (!drag) return;
+    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    canvas.classList.add('dragging');
+    canvas.scrollLeft = drag.left - dx;
+    canvas.scrollTop = drag.top - dy;
+  });
+  window.addEventListener('pointerup', () => {
+    if (drag?.moved) { swallowClick = true; v.userMoved = true; }
+    drag = null;
+    canvas.classList.remove('dragging');
+  });
+  canvas.addEventListener('click', ev => {
+    if (swallowClick) { swallowClick = false; ev.stopPropagation(); }
+  }, true);
+
+  document.getElementById('z-fit').addEventListener('click', fit);
+  document.getElementById('z-in').addEventListener('click', () => zoomTo(v.scale * STEP));
+  document.getElementById('z-out').addEventListener('click', () => zoomTo(v.scale / STEP));
+  document.getElementById('z-lock').addEventListener('click', () => setLocked(!v.locked));
+  document.addEventListener('keydown', ev => {
+    if (ev.target.closest?.('input, textarea') || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === '+' || ev.key === '=') zoomTo(v.scale * STEP);
+    else if (ev.key === '-' || ev.key === '_') zoomTo(v.scale / STEP);
+    else if (ev.key === '0') fit();
+    else if (ev.key === 'l' || ev.key === 'L') setLocked(!v.locked);
+  });
+  // Keep the graph fitted when the window changes size, unless the user
+  // has zoomed or moved it.
+  window.addEventListener('resize', () => { if (!v.userMoved) fit(); });
+
+  return { mount, fit, zoomTo, setLocked, state: v };
+})();
+
 function select(id) {
   document.getElementById('search').value = id;
   render(id);
@@ -621,13 +782,6 @@ function init() {
 }
 
 init();
-let resizeTimer;
-window.addEventListener('resize', () => {
-  clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => {
-    if (state.rootId) render(state.rootId, state.focusId);
-  }, 150);
-});
 document.getElementById('canvas').addEventListener('click', () => {
   if (state.rootId) focus(state.rootId);
 });

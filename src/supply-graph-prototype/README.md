@@ -59,6 +59,13 @@ development data so the idea can be seen and discussed.
    per-field scores; **Usar como reemplazo** simulates the swap in the
    browser (whoever bought from it buys from the replacement) so the
    blocked paths turn green. **Deshacer todo** reverts every swap.
+5. The graph has its own viewport. A new graph opens fitted to the
+   component and centred. Drag the background or scroll (vertically and
+   horizontally) to move; Ctrl/⌘ + wheel or a trackpad pinch zooms at the
+   cursor. The floating controls fit and centre (`0`), zoom in and out
+   (`+` / `-`, 10%–300%) and lock the view (`L`), which disables moving,
+   zooming and the scrollbars. A simulated replacement keeps the current
+   zoom and position.
 
 ## Run it
 
